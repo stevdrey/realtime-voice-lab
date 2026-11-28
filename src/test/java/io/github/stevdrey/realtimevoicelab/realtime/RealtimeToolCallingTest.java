@@ -398,6 +398,47 @@ class RealtimeToolCallingTest {
         assertSame(BuiltIn.OCEAN, session.appearance().preview());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"recreate", "query", "repeat"})
+    void cancelsOnlyAPreviewCreatedByTheTurnThatIsStillSendingOutputs(String operation) throws Exception {
+        connectWorkspace();
+        var key = startTurn("first");
+        socket.text(done("first", "completed", key,
+                call("apply", "applyWorkspaceTheme", "{\"theme\":\"ocean\"}"),
+                call("preview", "previewWorkspaceTheme", "{\"theme\":\"default\"}")), true);
+        workspaceTasks.removeFirst().run();
+        acknowledge(lastWrite());
+        acknowledge(lastWrite());
+        socket.text(done("first_follow_up", "completed", requestKey(lastWrite())), true);
+        var initial = session.appearance();
+        assertSame(BuiltIn.DEFAULT, initial.preview());
+        assertSame(BuiltIn.OCEAN.tokens(), initial.committed());
+        assertSame(BuiltIn.DEFAULT.tokens(), initial.previous());
+
+        key = startTurn("second");
+        var preview = call("second_preview", "previewWorkspaceTheme", "{\"theme\":\"default\"}");
+        socket.text(switch (operation) {
+            case "recreate" -> done("second", "completed", key,
+                    call("discard", "undoWorkspaceTheme", "{}"), preview);
+            case "query" -> done("second", "completed", key, call("query", "queryWorkspaceTheme", "{}"));
+            case "repeat" -> done("second", "completed", key, preview);
+            default -> throw new AssertionError(operation);
+        }, true);
+        workspaceTasks.removeFirst().run();
+        assertEquals(initial, session.appearance());
+        var output = lastWrite();
+        assertEquals("function_call_output", output.at("/item/type").textValue());
+        assertTrue(json.readTree(output.at("/item/output").textValue()).path("ok").booleanValue());
+
+        session.cancelTurn();
+
+        assertEquals("recreate".equals(operation) ? initial.discardPreview() : initial, session.appearance());
+        int writes = socket.writes.size();
+        acknowledge(output);
+        assertEquals(writes, socket.writes.size());
+        assertTrue(session.workspace().canSend());
+    }
+
     private SessionSettings workspaceSettings() {
         var defaults = SessionSettings.DEFAULT;
         return new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(), defaults.instructions(),

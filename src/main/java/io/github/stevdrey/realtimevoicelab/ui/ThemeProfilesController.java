@@ -288,14 +288,15 @@ public final class ThemeProfilesController {
     @FXML
     private void load() {
         withName(name -> {
-            var before = session.appearance();
+            long expectedRevision = session.appearanceRevision();
             runIo(() -> store.load(name), tokens -> {
-                if (!session.appearance().equals(before)) {
-                    // A tool or theme action ran while loading. Keep it and its undo entry.
+                boolean applied = session.applyLoadedWorkspaceTheme(tokens, expectedRevision);
+                renderTheme(session.appearance());
+                if (!applied) {
                     status.setText("Theme changed while loading. Load the profile again to apply it.");
                     return;
                 }
-                apply(tokens, "Loaded profile “" + name + "”.");
+                status.setText("Loaded profile “" + name + "”.");
                 selectName(name);
             });
         });

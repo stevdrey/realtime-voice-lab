@@ -42,6 +42,7 @@ import javafx.collections.ListChangeListener;
 import javafx.css.PseudoClass;
 import javafx.event.Event;
 import javafx.event.EventType;
+import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -60,6 +61,8 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.SVGPath;
@@ -475,6 +478,81 @@ class RealtimeVoiceLabAppTest {
             });
         } finally {
             onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsAProfileLoadAfterAnInterveningThemeChange(boolean undo, @TempDir Path directory) throws Exception {
+        var store = new ThemeProfileStore(directory);
+        var custom = largestTheme();
+        store.save("custom", custom);
+        var transport = new FakeTransport();
+        var session = new RealtimeSession(transport, () -> {}, new FakeMicrophone().microphone(),
+                new FakeSpeaker().playback());
+        var defaults = SessionSettings.DEFAULT;
+        var settings = new SessionSettings(defaults.model(), defaults.voice(), Mode.TEXT, defaults.instructions(),
+                defaults.turnDetection(), ToolPreset.TOY_WORKSPACE);
+        assertTrue(session.configure(settings, RealtimeSession.State.DISCONNECTED));
+        session.connect(RealtimeSession.DEFAULT_MODEL);
+        var socket = transport.attempts.getLast();
+        socket.opened();
+        socket.created();
+        socket.textWrite.complete(socket);
+        socket.updated(settings, null);
+        var mapper = new ObjectMapper();
+        var stage = onFxThread(Stage::new);
+        var loader = new FXMLLoader(getClass().getResource("theme-profiles.fxml"));
+        try {
+            onFxThread(() -> {
+                var opener = new Button();
+                var workspace = new VBox(opener);
+                var sceneRoot = new StackPane(workspace, loader.load());
+                stage.setScene(new Scene(sceneRoot));
+                loader.<ThemeProfilesController>getController().attach(opener, workspace, sceneRoot, store,
+                        new WorkspaceTheme(), session, () -> {});
+                opener.fire();
+                return null;
+            });
+            awaitOnFxThread(() -> themeProfile(stage).getItems().contains("custom"), "Profile list did not load");
+            assertTrue(session.sendText("Apply Ocean"));
+            var turn = acknowledgeThemeInput(socket, mapper);
+            var initial = session.appearance();
+            var expected = initial.apply(BuiltIn.OCEAN);
+            onFxThread(() -> {
+                themeProfile(stage).getEditor().setText("custom");
+                themeButton(stage, "#theme-load").fire();
+                assertTrue(themeButton(stage, "#theme-load").isDisabled());
+                // Task completion cannot run until this FX callback returns.
+                completeThemeToolCall(socket, mapper, "load", turn, "applyWorkspaceTheme", "ocean");
+                assertEquals(expected, session.appearance());
+                loader.<ThemeProfilesController>getController().renderTheme(session.appearance());
+                if (undo) {
+                    themeButton(stage, "#theme-undo").fire();
+                    assertEquals(initial, session.appearance());
+                }
+                return null;
+            });
+            awaitOnFxThread(() -> !themeButton(stage, "#theme-load").isDisabled(), "Profile load did not finish");
+            assertEquals(undo ? initial : expected, session.appearance());
+            assertEquals("Theme changed while loading. Load the profile again to apply it.",
+                    onFxThread(() -> themeStatus(stage)));
+            onFxThread(() -> {
+                themeButton(stage, "#theme-load").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> themeStatus(stage).startsWith("Loaded"), "Retry did not apply the profile");
+            assertEquals(custom, session.appearance().committed());
+        } finally {
+            onFxThread(() -> {
+                ThemeProfilesController controller = loader.getController();
+                if (controller != null) {
+                    controller.dispose();
+                }
+                session.close();
                 stage.close();
                 return null;
             });
@@ -1508,6 +1586,10 @@ class RealtimeVoiceLabAppTest {
             composer.requestFocus();
             return null;
         });
+        return acknowledgeThemeInput(socket, mapper);
+    }
+
+    private String acknowledgeThemeInput(FakeTransport.Socket socket, ObjectMapper mapper) throws Exception {
         var input = mapper.readTree(socket.writes.getLast()).path("item");
         assertEquals("message", input.path("type").textValue());
         socket.text(mapper.createObjectNode().put("type", "conversation.item.added")

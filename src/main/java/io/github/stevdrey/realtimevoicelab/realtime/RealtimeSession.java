@@ -151,6 +151,7 @@ public final class RealtimeSession implements AutoCloseable {
     private SessionSettings settings = SessionSettings.DEFAULT;
     private ToyWorkspace toyWorkspace = ToyWorkspace.DEFAULT;
     private WorkspaceAppearance appearance = WorkspaceAppearance.DEFAULT;
+    private long appearanceRevision;
     private ConversationTurn previewTurn;
     private final ArrayDeque<ConversationTurn> history = new ArrayDeque<>();
     private long turnNumber;
@@ -279,16 +280,28 @@ public final class RealtimeSession implements AutoCloseable {
         return appearance;
     }
 
+    public synchronized long appearanceRevision() {
+        return appearanceRevision;
+    }
+
     public synchronized boolean selectWorkspaceTheme(ThemeTokens tokens) {
         var resolved = ThemeValidator.resolve(tokens);
-        appearance = new WorkspaceAppearance(resolved.theme(), null, null);
+        setAppearanceWithoutPreview(new WorkspaceAppearance(resolved.theme(), null, null));
         statusChanged.run();
         return !resolved.usesFallback();
     }
 
+    /** Applies a validated profile only if the appearance has stayed current since the load started. */
+    public synchronized boolean applyLoadedWorkspaceTheme(ThemeTokens tokens, long expectedRevision) {
+        if (appearanceRevision != expectedRevision) {
+            return false;
+        }
+        return selectWorkspaceTheme(tokens);
+    }
+
     public synchronized boolean keepWorkspaceThemePreview(WorkspaceAppearance expected) {
         if (appearance.equals(expected) && appearance.preview() != null) {
-            appearance = appearance.apply(appearance.preview());
+            setAppearanceWithoutPreview(appearance.apply(appearance.preview()));
             statusChanged.run();
             return true;
         }
@@ -297,7 +310,7 @@ public final class RealtimeSession implements AutoCloseable {
 
     public synchronized void discardWorkspaceThemePreview() {
         if (appearance.preview() != null) {
-            appearance = appearance.discardPreview();
+            discardPreview();
             statusChanged.run();
         }
     }
@@ -310,7 +323,7 @@ public final class RealtimeSession implements AutoCloseable {
 
     public synchronized void undoWorkspaceTheme(WorkspaceAppearance expected) {
         if (appearance.equals(expected) && appearance.preview() == null && appearance.previous() != null) {
-            appearance = appearance.undo();
+            setAppearanceWithoutPreview(appearance.undo());
             statusChanged.run();
         }
     }
@@ -1945,9 +1958,18 @@ public final class RealtimeSession implements AutoCloseable {
         var preset = settings.toolPreset();
         var workspace = toyWorkspace;
         var nextAppearance = appearance;
+        long nextAppearanceRevision = appearanceRevision;
+        var nextPreviewTurn = previewTurn;
         for (var call : calls) {
             var result = localTools.execute(preset, call, workspace, nextAppearance);
             workspace = result.workspace();
+            // A batch can remove and recreate the same preview before it commits.
+            if (result.appearance().preview() != nextAppearance.preview()) {
+                nextPreviewTurn = result.appearance().preview() == null ? null : turn;
+            }
+            if (!result.appearance().equals(nextAppearance)) {
+                nextAppearanceRevision++;
+            }
             nextAppearance = result.appearance();
             outputs.add(new ToolExchange.Output(call.path("call_id").textValue(), result.output().toString()));
         }
@@ -1958,10 +1980,9 @@ public final class RealtimeSession implements AutoCloseable {
                 return;
             }
             toyWorkspace = workspace;
-            if (nextAppearance.preview() != null && !nextAppearance.equals(appearance)) {
-                previewTurn = turn;
-            }
             appearance = nextAppearance;
+            appearanceRevision = nextAppearanceRevision;
+            previewTurn = nextPreviewTurn;
         }
         exchange.completeExecution(outputs);
         advanceTurn(attempt);
@@ -2065,7 +2086,14 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void discardPreview() {
-        appearance = appearance.discardPreview();
+        setAppearanceWithoutPreview(appearance.discardPreview());
+    }
+
+    private void setAppearanceWithoutPreview(WorkspaceAppearance next) {
+        if (!next.equals(appearance)) {
+            appearanceRevision++;
+        }
+        appearance = next;
         previewTurn = null;
     }
 
