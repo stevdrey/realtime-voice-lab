@@ -382,6 +382,22 @@ class RealtimeToolCallingTest {
         }
     }
 
+    @Test
+    void keepsACompletedTurnsPreviewWhenALaterTurnIsCancelled() throws Exception {
+        connectWorkspace();
+        var key = startTurn("preview");
+        socket.text(done("preview", "completed", key,
+                call("preview", "previewWorkspaceTheme", "{\"theme\":\"ocean\"}")), true);
+        workspaceTasks.removeFirst().run();
+        acknowledge(lastWrite());
+        socket.text(done("preview_follow_up", "completed", requestKey(lastWrite())), true);
+        assertSame(BuiltIn.OCEAN, session.appearance().preview());
+
+        startTurn("later");
+        session.cancelTurn();
+        assertSame(BuiltIn.OCEAN, session.appearance().preview());
+    }
+
     private SessionSettings workspaceSettings() {
         var defaults = SessionSettings.DEFAULT;
         return new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(), defaults.instructions(),

@@ -151,6 +151,7 @@ public final class RealtimeSession implements AutoCloseable {
     private SessionSettings settings = SessionSettings.DEFAULT;
     private ToyWorkspace toyWorkspace = ToyWorkspace.DEFAULT;
     private WorkspaceAppearance appearance = WorkspaceAppearance.DEFAULT;
+    private ConversationTurn previewTurn;
     private final ArrayDeque<ConversationTurn> history = new ArrayDeque<>();
     private long turnNumber;
     private ConversationTurn localRedirect;
@@ -285,11 +286,13 @@ public final class RealtimeSession implements AutoCloseable {
         return !resolved.usesFallback();
     }
 
-    public synchronized void keepWorkspaceThemePreview(WorkspaceAppearance expected) {
-        if (appearance == expected && appearance.preview() != null) {
+    public synchronized boolean keepWorkspaceThemePreview(WorkspaceAppearance expected) {
+        if (appearance.equals(expected) && appearance.preview() != null) {
             appearance = appearance.apply(appearance.preview());
             statusChanged.run();
+            return true;
         }
+        return false;
     }
 
     public synchronized void discardWorkspaceThemePreview() {
@@ -300,13 +303,13 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     public synchronized void discardWorkspaceThemePreview(WorkspaceAppearance expected) {
-        if (appearance == expected) {
+        if (appearance.equals(expected)) {
             discardWorkspaceThemePreview();
         }
     }
 
     public synchronized void undoWorkspaceTheme(WorkspaceAppearance expected) {
-        if (appearance == expected && appearance.preview() == null && appearance.previous() != null) {
+        if (appearance.equals(expected) && appearance.preview() == null && appearance.previous() != null) {
             appearance = appearance.undo();
             statusChanged.run();
         }
@@ -419,7 +422,7 @@ public final class RealtimeSession implements AutoCloseable {
             interruptVoice(attempt);
             return;
         }
-        appearance = appearance.discardPreview();
+        discardPreviewFrom(attempt.turn);
         attempt.turn.state = TurnState.CANCELLING;
         attempt.turn.playbackStopped = true;
         stopPlayback(attempt);
@@ -893,7 +896,7 @@ public final class RealtimeSession implements AutoCloseable {
             finish(attempt, limit, true);
             return;
         }
-        appearance = appearance.discardPreview();
+        discardPreview();
         attempt.sessionDeadline.complete(null);
         attempt.closeFailure = limit;
         closedElapsed = elapsedTime();
@@ -1065,7 +1068,7 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void finish(Attempt attempt, Failure failure, boolean abort) {
-        appearance = appearance.discardPreview();
+        discardPreview();
         closedElapsed = elapsedTime();
         attempt.usage.close();
         closedUsage = attempt.usage.view();
@@ -1510,7 +1513,8 @@ public final class RealtimeSession implements AutoCloseable {
         if (attempt.interruption != null) {
             return;
         }
-        appearance = appearance.discardPreview();
+        // Trailing audio from a completed turn keeps that turn's preview.
+        discardPreviewFrom(attempt.turn);
         var output = attempt.output;
         var turn = attempt.turn == null ? output.turn : attempt.turn;
         boolean turnPending = attempt.turn != null;
@@ -1954,6 +1958,9 @@ public final class RealtimeSession implements AutoCloseable {
                 return;
             }
             toyWorkspace = workspace;
+            if (nextAppearance.preview() != null && !nextAppearance.equals(appearance)) {
+                previewTurn = turn;
+            }
             appearance = nextAppearance;
         }
         exchange.completeExecution(outputs);
@@ -2051,10 +2058,21 @@ public final class RealtimeSession implements AutoCloseable {
         statusChanged.run();
     }
 
+    private void discardPreviewFrom(ConversationTurn turn) {
+        if (turn != null && turn == previewTurn) {
+            discardPreview();
+        }
+    }
+
+    private void discardPreview() {
+        appearance = appearance.discardPreview();
+        previewTurn = null;
+    }
+
     private void finishTurn(Attempt attempt, TurnState outcome) {
         if (attempt.turn != null) {
             if (outcome != TurnState.COMPLETED) {
-                appearance = appearance.discardPreview();
+                discardPreviewFrom(attempt.turn);
             }
             // A terminal event can arrive before the write completes. Keep that write bounded.
             if (!attempt.writing && attempt.interruption == null) {

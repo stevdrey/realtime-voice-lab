@@ -1302,7 +1302,8 @@ class RealtimeVoiceLabAppTest {
                 new Robot().keyType(key);
                 return null;
             });
-            var confirmedStatus = undo ? "Ocean theme applied." : "Default theme applied.";
+            var confirmedStatus = undo ? "Ocean theme applied."
+                    : action == ThemeAction.DISCARD ? "Preview discarded." : "Default theme applied.";
             awaitOnFxThread(() -> confirmedStatus.equals(themeStatus(stage)), "A fresh press did not activate the action");
         } finally {
             onFxThread(() -> {
@@ -1365,7 +1366,8 @@ class RealtimeVoiceLabAppTest {
                 fireThemeButtonMouseEvent(button, MouseEvent.MOUSE_RELEASED);
                 return null;
             });
-            var confirmedStatus = undo ? "Ocean theme applied." : "Default theme applied.";
+            var confirmedStatus = undo ? "Ocean theme applied."
+                    : action == ThemeAction.DISCARD ? "Preview discarded." : "Default theme applied.";
             awaitOnFxThread(() -> confirmedStatus.equals(themeStatus(stage)), "A fresh click did not activate the action");
         } finally {
             onFxThread(() -> {

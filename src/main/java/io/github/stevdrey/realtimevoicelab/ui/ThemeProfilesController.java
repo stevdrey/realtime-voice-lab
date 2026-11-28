@@ -166,7 +166,8 @@ public final class ThemeProfilesController {
         if (renderedAppearance == appearance) {
             return;
         }
-        if (!appearance.equals(renderedAppearance)) {
+        var before = renderedAppearance;
+        if (!appearance.equals(before)) {
             disarmThemeActions();
         }
         renderedAppearance = appearance;
@@ -185,11 +186,18 @@ public final class ThemeProfilesController {
         undoButton.setVisible(showUndo);
         appearanceActions.setVisible(previewing || showUndo);
         opener.setText(previewing ? "Theme preview" : "Theme");
-        status.setText(previewing ? "Previewing " + preview.label() + "." : switch (appearance.committedId()) {
-            case "default" -> "Default theme applied.";
-            case "ocean" -> "Ocean theme applied.";
-            default -> "Custom theme applied.";
-        });
+        // Describe only the transition so unrelated renders keep profile and IO messages.
+        if (previewing && (before == null || preview != before.preview())) {
+            status.setText("Previewing " + preview.label() + ".");
+        } else if (before == null || !appearance.committed().equals(before.committed())) {
+            status.setText(switch (appearance.committedId()) {
+                case "default" -> "Default theme applied.";
+                case "ocean" -> "Ocean theme applied.";
+                default -> "Custom theme applied.";
+            });
+        } else if (!previewing && before.preview() != null) {
+            status.setText("Preview discarded.");
+        }
     }
 
     void renderRecording(boolean recording, boolean listening, String status) {
@@ -239,8 +247,12 @@ public final class ThemeProfilesController {
 
     @FXML
     private void keepPreview() {
-        session.keepWorkspaceThemePreview(renderedAppearance);
+        var preview = renderedAppearance.preview();
+        boolean kept = session.keepWorkspaceThemePreview(renderedAppearance);
         renderTheme(session.appearance());
+        if (kept) {
+            status.setText(preview.label() + " theme applied.");
+        }
     }
 
     @FXML
@@ -275,10 +287,18 @@ public final class ThemeProfilesController {
 
     @FXML
     private void load() {
-        withName(name -> runIo(() -> store.load(name), tokens -> {
-            apply(tokens, "Loaded profile “" + name + "”.");
-            selectName(name);
-        }));
+        withName(name -> {
+            var before = session.appearance();
+            runIo(() -> store.load(name), tokens -> {
+                if (!session.appearance().equals(before)) {
+                    // A tool or theme action ran while loading. Keep it and its undo entry.
+                    status.setText("Theme changed while loading. Load the profile again to apply it.");
+                    return;
+                }
+                apply(tokens, "Loaded profile “" + name + "”.");
+                selectName(name);
+            });
+        });
     }
 
     void dispose() {
