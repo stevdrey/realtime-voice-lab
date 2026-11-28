@@ -299,6 +299,12 @@ public final class RealtimeSession implements AutoCloseable {
         }
     }
 
+    public synchronized void discardWorkspaceThemePreview(WorkspaceAppearance expected) {
+        if (appearance == expected) {
+            discardWorkspaceThemePreview();
+        }
+    }
+
     public synchronized void undoWorkspaceTheme(WorkspaceAppearance expected) {
         if (appearance == expected && appearance.preview() == null && appearance.previous() != null) {
             appearance = appearance.undo();

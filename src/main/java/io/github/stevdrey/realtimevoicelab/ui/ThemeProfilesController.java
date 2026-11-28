@@ -82,6 +82,7 @@ public final class ThemeProfilesController {
         sceneRoot.addEventFilter(KeyEvent.KEY_PRESSED, this::pressThemeActionKey);
         sceneRoot.addEventFilter(KeyEvent.KEY_RELEASED, this::releaseThemeActionKey);
         guardThemeMouseAction(keepPreviewButton);
+        guardThemeMouseAction(discardPreviewButton);
         guardThemeMouseAction(undoButton);
         overlay.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
@@ -143,7 +144,8 @@ public final class ThemeProfilesController {
     }
 
     private boolean targetsThemeAction(KeyEvent event) {
-        return event.getTarget() == keepPreviewButton || event.getTarget() == undoButton;
+        var target = event.getTarget();
+        return target == keepPreviewButton || target == discardPreviewButton || target == undoButton;
     }
 
     void cancelThemeActions() {
@@ -156,6 +158,7 @@ public final class ThemeProfilesController {
     private void disarmThemeActions() {
         mousePressedThemeButton = null;
         keepPreviewButton.disarm();
+        discardPreviewButton.disarm();
         undoButton.disarm();
     }
 
@@ -242,7 +245,7 @@ public final class ThemeProfilesController {
 
     @FXML
     private void discardPreview() {
-        session.discardWorkspaceThemePreview();
+        session.discardWorkspaceThemePreview(renderedAppearance);
         renderTheme(session.appearance());
     }
 

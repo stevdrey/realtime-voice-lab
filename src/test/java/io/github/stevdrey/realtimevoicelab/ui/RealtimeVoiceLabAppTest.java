@@ -1221,22 +1221,37 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
-    @ParameterizedTest(name = "{0} held during theme replacement, undo={1}, window refocused={2}")
+    private enum ThemeAction {
+        KEEP("#theme-keep-preview"), DISCARD("#theme-discard-preview"), UNDO("#theme-undo");
+
+        private final String buttonId;
+
+        ThemeAction(String buttonId) {
+            this.buttonId = buttonId;
+        }
+    }
+
+    @ParameterizedTest(name = "{0} held during theme replacement, action={1}, window refocused={2}")
     @CsvSource(textBlock = """
-            SPACE, false, false
-            ENTER, false, false
-            SPACE, true,  false
-            ENTER, true,  false
-            SPACE, false, true
-            ENTER, false, true
-            SPACE, true,  true
-            ENTER, true,  true
+            SPACE, KEEP,    false
+            ENTER, KEEP,    false
+            SPACE, DISCARD, false
+            ENTER, DISCARD, false
+            SPACE, UNDO,    false
+            ENTER, UNDO,    false
+            SPACE, KEEP,    true
+            ENTER, KEEP,    true
+            SPACE, DISCARD, true
+            ENTER, DISCARD, true
+            SPACE, UNDO,    true
+            ENTER, UNDO,    true
             """)
-    void cancelsHeldThemeActionWhenItsTargetChanges(KeyCode key, boolean undo, boolean refocusWindow,
+    void cancelsHeldThemeActionWhenItsTargetChanges(KeyCode key, ThemeAction action, boolean refocusWindow,
                                                     @TempDir Path directory) throws Exception {
         assumeFalse(key == KeyCode.ENTER && OS.MAC.isCurrentOs(), "JavaFX reserves Enter for default buttons on macOS");
         var stage = onFxThread(Stage::new);
-        var buttonId = undo ? "#theme-undo" : "#theme-keep-preview";
+        var buttonId = action.buttonId;
+        boolean undo = action == ThemeAction.UNDO;
         var mapper = new ObjectMapper();
         var windowFocus = new SimpleBooleanProperty(true);
         try {
@@ -1297,13 +1312,14 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
-    @ParameterizedTest(name = "Mouse held during theme replacement, undo={0}, pointer reentered={1}")
-    @CsvSource({"false, false", "true, false", "false, true", "true, true"})
-    void cancelsHeldThemeMouseActionWhenItsTargetChanges(boolean undo, boolean reenter, @TempDir Path directory)
+    @ParameterizedTest(name = "Mouse held during theme replacement, action={0}, pointer reentered={1}")
+    @CsvSource({"KEEP, false", "DISCARD, false", "UNDO, false", "KEEP, true", "DISCARD, true", "UNDO, true"})
+    void cancelsHeldThemeMouseActionWhenItsTargetChanges(ThemeAction action, boolean reenter, @TempDir Path directory)
             throws Exception {
         var stage = onFxThread(Stage::new);
         var robot = onFxThread(Robot::new);
-        var buttonId = undo ? "#theme-undo" : "#theme-keep-preview";
+        var buttonId = action.buttonId;
+        boolean undo = action == ThemeAction.UNDO;
         var mapper = new ObjectMapper();
         try {
             var socket = connectTextThemeTools(stage, new ThemeProfileStore(directory));
@@ -1354,6 +1370,7 @@ class RealtimeVoiceLabAppTest {
         } finally {
             onFxThread(() -> {
                 stage.close();
+                robot.mouseRelease(MouseButton.PRIMARY);
                 return null;
             });
         }
