@@ -25,6 +25,15 @@ public final class UiMutationRegistry {
             MESSAGE_INPUT, Property.CONTROL_SIZE, TOY_WORKSPACE, Property.PANEL_VISIBILITY,
             Widget.TURN_COUNT.id(), Property.WIDGET_PRESENCE, Widget.INPUT_TRANSCRIPTION.id(), Property.WIDGET_PRESENCE);
 
+    // Scalar state slots must map to exactly one component. Widgets share WIDGET_PRESENCE by design.
+    static {
+        var scalar = ALLOWED_PROPERTIES.values().stream().filter(property -> property != Property.WIDGET_PRESENCE)
+                .toList();
+        if (EnumSet.copyOf(scalar).size() != scalar.size()) {
+            throw new IllegalStateException("Each scalar mutation property must map to exactly one component");
+        }
+    }
+
     public Map<String, Property> allowedProperties() {
         return ALLOWED_PROPERTIES;
     }

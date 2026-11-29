@@ -223,7 +223,17 @@ public final class WorkspaceController {
                         ThemeProfileStore themeProfiles, WorkspaceTheme theme) {
         this.themeProfiles = themeProfiles;
         this.theme = theme;
-        layoutHistory = new UiMutationHistory(next -> layout.render(next));
+        layoutHistory = new UiMutationHistory(next -> {
+            try {
+                layout.render(next);
+            } catch (RuntimeException failure) {
+                // Tool-origin changes bypass runLayoutAction, so surface every view failure here.
+                if (Platform.isFxApplicationThread()) {
+                    layoutError.setVisible(true);
+                }
+                throw failure;
+            }
+        });
         session = new RealtimeSession(transport, this::scheduleRender, microphone, speaker,
                 this::scheduleInspectorRender, Platform::runLater, layoutHistory);
     }

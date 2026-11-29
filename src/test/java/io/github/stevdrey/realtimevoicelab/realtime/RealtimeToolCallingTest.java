@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -357,6 +358,31 @@ class RealtimeToolCallingTest {
         assertTrue(layout.audit().stream().allMatch(entry -> entry.origin() == Origin.TOOL));
         assertFalse(layout.audit().toString().contains("private-synthetic"));
         assertFalse(session.inspectedEvents().toString().contains("private-synthetic"));
+    }
+
+    @Test
+    void reportsViewFailureAndKeepsLaterWidgetsAtTheCapturedRevision() throws Exception {
+        connectWorkspace();
+        var key = startTurn("failing_view");
+        var failOnce = new AtomicBoolean(true);
+        renderLayout = () -> {
+            if (failOnce.getAndSet(false)) {
+                throw new IllegalStateException("synthetic view failure");
+            }
+        };
+        socket.text(done("failing_view", "completed", key, call("first", SET_WIDGET, ADD_COUNT),
+                call("second", SET_WIDGET, "{\"widget\":\"input-transcription\",\"action\":\"add\"}")), true);
+        workspaceTasks.removeFirst().run();
+
+        assertOutput(lastWrite(), "first", "{\"ok\":false,\"error\":\"view_failed\"}");
+        acknowledge(lastWrite());
+        assertOutput(lastWrite(), "second", "{\"ok\":true,\"changed\":true}");
+        acknowledge(lastWrite());
+        assertEquals("none", lastWrite().at("/response/tool_choice").textValue());
+        assertEquals(Set.of(Widget.INPUT_TRANSCRIPTION), layout.state().widgets());
+        assertEquals(1, layout.state().version());
+        assertEquals(List.of(UiMutationRegistry.Status.APPLIED, UiMutationRegistry.Status.VIEW_FAILED),
+                layout.audit().stream().map(UiMutationHistory.AuditEntry::status).toList());
     }
 
     @ParameterizedTest
