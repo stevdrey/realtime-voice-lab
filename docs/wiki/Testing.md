@@ -167,3 +167,15 @@ At 760 × 520, a synthetic theme call applied Ocean colors without moving the fo
 The keyboard cases cover Space and Enter held on Keep preview, Discard preview, and Undo while the appearance changes, with and without a simulated window focus change. The four original Keep and Undo refocus cases reproduced the bug before the keyboard fix. Repeat and release leave the replacement appearance in place, and a fresh press activates the focused action. A separate case verifies that Close responds to its first press after a release outside the workspace. The three theme actions keep their guard until the app observes a release, so a press can be absorbed if the previous release occurred in another window. Native window-manager key delivery remains unverified.
 
 The mouse cases hold a click on each of the same three actions while a synthetic tool call replaces the appearance. Each action is tested with the pointer stationary and after leaving and reentering the button. A synthetic release leaves the replacement appearance in place, and a fresh click activates the action. The four Keep and Undo mouse cases reproduced stale activation on `752fb25`. The six Discard cases across keyboard and mouse reproduced stale dismissal on `7c944a6` and pass with the fix.
+
+## RVL-019 declarative UI mutation verification
+
+```sh
+env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY \
+  ./gradlew --offline javaToolchains test --tests '*UiMutationRegistryTest'
+env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline clean build
+```
+
+The registry tests use synthetic layout snapshots. They exercise all three registered operations, immutable inputs and results, and one revision advance per changed batch. A rejected batch preserves the original snapshot even if earlier operations in the batch were valid. The cases include unknown IDs, protected controls, mismatched properties, duplicate assignments and stale revisions after the layout returns to its initial values.
+
+The clean build also runs the existing headless JavaFX and fake-session suites. Scene-graph application of these mutations is covered by the follow-up in [RVL-020](https://github.com/stevdrey/realtime-voice-lab/issues/53). No manual desktop, physical audio or live Realtime verification is required to exercise the registry.
