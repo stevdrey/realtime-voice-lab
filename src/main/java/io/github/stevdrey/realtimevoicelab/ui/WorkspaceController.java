@@ -20,6 +20,11 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.ToyWorkspace;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.TranscriptPosition;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeProfileStore;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -27,16 +32,20 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.css.PseudoClass;
+import javafx.event.EventHandler;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
@@ -53,6 +62,7 @@ import javafx.util.Duration;
 import javafx.util.StringConverter;
 
 public final class WorkspaceController {
+    private static final System.Logger LOG = System.getLogger(WorkspaceController.class.getName());
     private static final double MIN_EQUAL_METRIC_WIDTH = 100;
     private static final double NARROW_METRICS_WIDTH = 280;
     private static final double COMPACT_WORKSPACE_HEIGHT = 620;
@@ -95,6 +105,7 @@ public final class WorkspaceController {
     private boolean mouseHeld;
     private MicGesture activeMicGesture;
     private boolean disposed;
+    private WorkspaceLayout layout;
     private Stage settingsDialog;
     private RealtimeSession.State settingsDialogState;
 
@@ -102,6 +113,12 @@ public final class WorkspaceController {
     private VBox root;
 
     @FXML private StackPane sceneRoot;
+    @FXML private Label layoutError;
+    @FXML private MenuButton layoutButton;
+    @FXML private CheckMenuItem transcriptOnRight;
+    @FXML private CheckMenuItem largeMessageInput;
+    @FXML private CheckMenuItem hideToyPanel;
+    @FXML private SplitPane mainPanels;
     @FXML private Button themeButton;
     @FXML private ThemeProfilesController themeProfilesController;
 
@@ -204,7 +221,7 @@ public final class WorkspaceController {
         latencyValue.setTooltip(new Tooltip(latencyHelp));
         latencyValue.setAccessibleHelp(latencyHelp);
         modelSelector.getItems().setAll(Model.values());
-        toyPanel.managedProperty().bind(toyPanel.visibleProperty());
+        installLayoutControls();
         metrics.widthProperty().addListener((observable, previous, width) -> layoutMetrics());
         metrics.spacingProperty().addListener((observable, previous, spacing) -> layoutMetrics());
         for (var column : List.of(latencyMetric, elapsedMetric, costMetric)) {
@@ -272,6 +289,86 @@ public final class WorkspaceController {
             renderSession();
         });
         renderSession();
+    }
+
+    private void installLayoutControls() {
+        layout = new WorkspaceLayout(mainPanels, composer, toyPanel);
+        layoutError.managedProperty().bind(layoutError.visibleProperty());
+        layoutButton.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == MouseButton.PRIMARY
+                    && (activeMicGesture == MicGesture.SPACE || activeMicGesture == MicGesture.ENTER)) {
+                // Keep the held keyboard gesture on the mic when the operator opens the menu by mouse.
+                if (layoutButton.isShowing()) {
+                    layoutButton.hide();
+                } else {
+                    layoutButton.show();
+                }
+                event.consume();
+            }
+        });
+        // Popup key events can reach the menu before the workspace's microphone filters.
+        EventHandler<KeyEvent> popupMicKeys = this::routeLayoutMicKeys;
+        transcriptOnRight.parentPopupProperty().addListener((observable, previous, popup) -> {
+            if (previous != null) {
+                previous.removeEventFilter(KeyEvent.ANY, popupMicKeys);
+            }
+            if (popup != null) {
+                popup.addEventFilter(KeyEvent.ANY, popupMicKeys);
+            }
+        });
+        transcriptOnRight.setOnAction(event -> changeLayout(new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT,
+                transcriptOnRight.isSelected() ? TranscriptPosition.RIGHT : TranscriptPosition.LEFT)));
+        largeMessageInput.setOnAction(event -> changeLayout(new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT,
+                largeMessageInput.isSelected() ? ControlSize.LARGE : ControlSize.STANDARD)));
+        hideToyPanel.setOnAction(event -> changeLayout(new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE,
+                hideToyPanel.isSelected() ? PanelVisibility.HIDDEN : PanelVisibility.WHEN_AVAILABLE)));
+    }
+
+    private void routeLayoutMicKeys(KeyEvent event) {
+        if (event.getEventType() == KeyEvent.KEY_RELEASED) {
+            releaseMicKey(event);
+        } else if (event.getEventType() == KeyEvent.KEY_PRESSED) {
+            if (event.getCode() == KeyCode.ESCAPE && activeMicGesture != null) {
+                finishMicGesture(false);
+                layoutButton.hide();
+                event.consume();
+            } else if (event.getCode() == KeyCode.ESCAPE && session.stopListening()) {
+                // Match the workspace's Escape, which stops VAD listening when no key is held.
+                layoutButton.hide();
+                renderSession();
+                event.consume();
+            } else {
+                consumeMicKeyRepeat(event);
+            }
+        }
+    }
+
+    private void changeLayout(UiMutation operation) {
+        try {
+            applyLayout(new UiMutation.Batch(layout.state().version(), List.of(operation)));
+            layoutError.setVisible(false);
+        } catch (RuntimeException failure) {
+            // Keep the menu consistent with the committed layout after a view failure.
+            renderLayoutChoices();
+            layoutError.setVisible(true);
+            LOG.log(System.Logger.Level.WARNING, "Layout change failed: " + failure.getClass().getName());
+        }
+    }
+
+    UiMutationRegistry.Result applyLayout(UiMutation.Batch batch) {
+        if (!Platform.isFxApplicationThread() || disposed) {
+            throw new IllegalStateException("Layout changes require an open workspace on the FX Application Thread");
+        }
+        var result = layout.apply(batch);
+        renderLayoutChoices();
+        return result;
+    }
+
+    private void renderLayoutChoices() {
+        var current = layout.state();
+        transcriptOnRight.setSelected(current.transcriptPosition() == TranscriptPosition.RIGHT);
+        largeMessageInput.setSelected(current.messageInputSize() == ControlSize.LARGE);
+        hideToyPanel.setSelected(current.toyPanelVisibility() == PanelVisibility.HIDDEN);
     }
 
     private void showSettings() {
@@ -359,22 +456,8 @@ public final class WorkspaceController {
             }
         });
         // The modal and the workspace share sceneRoot. A release may land in either subtree.
-        sceneRoot.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
-            var key = event.getCode();
-            var scope = heldMicKeys.remove(key);
-            if (scope != null && (scope == MicKeyScope.WORKSPACE || event.getTarget() == micButton)) {
-                if (activeMicGesture == keyboardMicGesture(key)) {
-                    finishMicGesture(true);
-                }
-                event.consume();
-            }
-        });
-        sceneRoot.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            // Consume repeats across controls while the window retains focus.
-            if (heldMicKeys.get(event.getCode()) == MicKeyScope.WORKSPACE) {
-                event.consume();
-            }
-        });
+        sceneRoot.addEventFilter(KeyEvent.KEY_RELEASED, this::releaseMicKey);
+        sceneRoot.addEventFilter(KeyEvent.KEY_PRESSED, this::consumeMicKeyRepeat);
         root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
                 if (activeMicGesture != null) {
@@ -390,6 +473,24 @@ public final class WorkspaceController {
                 finishMicGesture(false);
             }
         });
+    }
+
+    private void releaseMicKey(KeyEvent event) {
+        var key = event.getCode();
+        var scope = heldMicKeys.remove(key);
+        if (scope != null && (scope == MicKeyScope.WORKSPACE || event.getTarget() == micButton)) {
+            if (activeMicGesture == keyboardMicGesture(key)) {
+                finishMicGesture(true);
+            }
+            event.consume();
+        }
+    }
+
+    private void consumeMicKeyRepeat(KeyEvent event) {
+        // Consume repeats across controls while the window retains focus.
+        if (heldMicKeys.get(event.getCode()) == MicKeyScope.WORKSPACE) {
+            event.consume();
+        }
     }
 
     private MicGesture keyboardMicGesture(KeyCode key) {
@@ -540,10 +641,12 @@ public final class WorkspaceController {
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
         renderConversation(workspace.turns(), mode, vad, restricted);
         renderMetrics(workspace);
-        toyPanel.setVisible(settings.values().toolPreset() == ToolPreset.TOY_WORKSPACE);
-        if (toyPanel.isVisible()) {
+        boolean toyAvailable = settings.values().toolPreset() == ToolPreset.TOY_WORKSPACE;
+        if (toyAvailable) {
             renderToy(workspace.toy());
         }
+        layout.setToyAvailable(toyAvailable);
+        hideToyPanel.setDisable(!toyAvailable);
     }
 
     private void renderMetrics(RealtimeSession.Workspace workspace) {

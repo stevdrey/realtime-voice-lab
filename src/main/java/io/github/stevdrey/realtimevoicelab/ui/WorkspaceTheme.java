@@ -83,6 +83,7 @@ final class WorkspaceTheme {
                     -fx-spacing: %2$dpx;
                 }
                 .app-shell:compact-height .lab-panel { -fx-padding: %1$dpx %3$dpx; -fx-spacing: %1$dpx; }
+                .composer-actions .text-field:large { -fx-padding: %3$dpx %2$dpx; }
                 .toy-workspace { -fx-padding: %2$dpx %3$dpx; -fx-hgap: %3$dpx; -fx-vgap: %1$dpx; }
                 .conversation-turn { -fx-spacing: %1$dpx; -fx-padding: %2$dpx; }
                 .audio-controls, .workspace-footer { -fx-spacing: %4$dpx; }

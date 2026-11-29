@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <?import javafx.scene.control.Button?>
+<?import javafx.scene.control.CheckMenuItem?>
 <?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
+<?import javafx.scene.control.MenuButton?>
 <?import javafx.scene.control.ProgressBar?>
 <?import javafx.scene.control.ProgressIndicator?>
 <?import javafx.scene.control.ScrollPane?>
@@ -22,6 +24,15 @@
             <Label text="Realtime Voice Lab" styleClass="app-title"/>
             <Region HBox.hgrow="ALWAYS"/>
             <Label text="JavaFX Desktop" styleClass="caption"/>
+            <Label fx:id="layoutError" id="layout-error" text="Layout change could not be applied."
+                   styleClass="caption, settings-error" visible="false"/>
+            <MenuButton fx:id="layoutButton" id="layout-button" text="Layout" styleClass="text-action">
+                <items>
+                    <CheckMenuItem fx:id="transcriptOnRight" id="transcript-on-right" text="Conversation on right"/>
+                    <CheckMenuItem fx:id="largeMessageInput" id="large-message-input" text="Larger message field"/>
+                    <CheckMenuItem fx:id="hideToyPanel" id="hide-toy-panel" text="Hide toy workspace"/>
+                </items>
+            </MenuButton>
             <Button fx:id="themeButton" id="theme-button" text="Theme" styleClass="text-action"/>
         </HBox>
 
@@ -40,7 +51,7 @@
                 <ComboBox fx:id="modelSelector" id="model-selector"/>
             </HBox>
 
-            <SplitPane id="main-panels" dividerPositions="0.5" VBox.vgrow="ALWAYS">
+            <SplitPane fx:id="mainPanels" id="main-panels" dividerPositions="0.5" VBox.vgrow="ALWAYS">
                 <VBox minWidth="260" styleClass="lab-panel">
                     <Label text="CONVERSATION" styleClass="panel-title" labelFor="${conversation}"/>
                     <StackPane VBox.vgrow="ALWAYS">

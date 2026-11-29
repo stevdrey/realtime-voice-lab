@@ -197,6 +197,22 @@
     -fx-background-color: -rv-divider;
 }
 
+.menu-button.text-action > .arrow-button > .arrow {
+    -fx-background-color: -rv-secondary;
+}
+
+.context-menu {
+    -fx-background-color: -rv-control;
+}
+
+.menu-item:focused {
+    -fx-background-color: -rv-divider;
+}
+
+.check-menu-item:checked > .left-container > .check {
+    -fx-background-color: -rv-accent;
+}
+
 .text-field:focus-visible, .text-action:focus-visible {
     -fx-border-color: -rv-focus;
 }
