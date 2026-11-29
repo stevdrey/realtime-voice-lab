@@ -1157,6 +1157,7 @@ class RealtimeVoiceLabAppTest {
                 var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
                 instructions.setText(Preset.FREE_CONVERSATION.instructions());
                 assertNull(preset.getValue());
+                assertEquals("English Coach", ((Label) dialog.getScene().lookup("#settings-role")).getText());
                 ((Button) dialog.getScene().lookup("#apply-settings")).fire();
 
                 var selection = saved.getFirst();

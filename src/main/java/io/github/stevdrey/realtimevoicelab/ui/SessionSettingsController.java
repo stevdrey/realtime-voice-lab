@@ -34,6 +34,7 @@ public final class SessionSettingsController {
     @FXML private ComboBox<TurnDetection> turnDetection;
     @FXML private ComboBox<Preset> preset;
     @FXML private ComboBox<ToolPreset> toolPreset;
+    @FXML private Label role;
     @FXML private TextArea instructions;
     @FXML private Label reconnectHelp;
     @FXML private Label error;
@@ -49,7 +50,7 @@ public final class SessionSettingsController {
     @FXML
     private void initialize() {
         var current = settings.values();
-        selectedRole = current.role();
+        selectRole(current.role());
         model.getItems().setAll(Model.values());
         model.setValue(current.model());
         model.setDisable(connected);
@@ -98,7 +99,7 @@ public final class SessionSettingsController {
                 toolPreset.getItems().remove(ToolPreset.NONE);
             }
             if (selected != null) {
-                selectedRole = selected.role();
+                selectRole(selected.role());
                 instructions.setText(selected.instructions());
             }
         });
@@ -123,6 +124,11 @@ public final class SessionSettingsController {
                         : "Restricted Interviewer uses text, fixed instructions, and no tools.")
                 .otherwise(defaultHelp));
         error.managedProperty().bind(error.visibleProperty());
+    }
+
+    private void selectRole(RoleDefinition selected) {
+        selectedRole = selected;
+        role.setText(selected.toString());
     }
 
     @FXML

@@ -8,23 +8,20 @@ public record SessionSettings(Model model, Voice voice, Mode mode, String instru
     public static final SessionSettings DEFAULT = new SessionSettings(
             Model.MINI, Voice.MARIN, Mode.AUDIO, Preset.FREE_CONVERSATION.instructions());
 
+    /** Creates Free Conversation settings. Use the canonical constructor to select another role. */
     public SessionSettings(Model model, Voice voice, Mode mode, String instructions) {
         this(model, voice, mode, instructions, TurnDetection.MANUAL);
     }
 
+    /** Creates Free Conversation settings. Use the canonical constructor to select another role. */
     public SessionSettings(Model model, Voice voice, Mode mode, String instructions, TurnDetection turnDetection) {
         this(model, voice, mode, instructions, turnDetection, ToolPreset.DEMO_COUNTER);
     }
 
+    /** Creates Free Conversation settings. Use the canonical constructor to select another role. */
     public SessionSettings(Model model, Voice voice, Mode mode, String instructions, TurnDetection turnDetection,
                            ToolPreset toolPreset) {
         this(model, voice, mode, instructions, turnDetection, toolPreset, RoleDefinition.FREE_CONVERSATION);
-    }
-
-    public SessionSettings(Model model, Voice voice, Mode mode, String instructions, TurnDetection turnDetection,
-                           ToolPreset toolPreset, boolean restrictedInterviewer) {
-        this(model, voice, mode, instructions, turnDetection, toolPreset,
-                restrictedInterviewer ? RoleDefinition.RESTRICTED_INTERVIEWER : RoleDefinition.FREE_CONVERSATION);
     }
 
     public SessionSettings {
@@ -58,6 +55,13 @@ public record SessionSettings(Model model, Voice voice, Mode mode, String instru
 
     public RoleDefinition.WorkspaceCapability workspaceCapability() {
         return role.workspaceCapability(toolPreset);
+    }
+
+    /** Compares every value sent to the provider. The role is local policy and is excluded. */
+    boolean sameProviderSettings(SessionSettings other) {
+        return model == other.model && voice == other.voice && mode == other.mode
+                && instructions.equals(other.instructions) && turnDetection == other.turnDetection
+                && toolPreset == other.toolPreset;
     }
 
     public SessionSettings withModel(Model selected) {

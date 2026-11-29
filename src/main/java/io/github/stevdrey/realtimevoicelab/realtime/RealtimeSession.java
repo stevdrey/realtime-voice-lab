@@ -900,7 +900,14 @@ public final class RealtimeSession implements AutoCloseable {
         if (!compatibleInput(requested, attempt.transcriptionModel)) {
             return false;
         }
-        if (!requested.equals(settings)) {
+        if (requested.sameProviderSettings(settings)) {
+            // The provider cannot observe the role, so an idle role-only change needs no session.update.
+            if (!requested.equals(settings)) {
+                replaceRole(attempt, requested);
+                settings = requested;
+                statusChanged.run();
+            }
+        } else {
             sendConfiguration(attempt, requested);
         }
         return true;
@@ -2381,10 +2388,7 @@ public final class RealtimeSession implements AutoCloseable {
             return;
         }
         attempt.settingUpdate = null;
-        if (attempt.role.definition() != update.requested.role()) {
-            attempt.role.cancel();
-            attempt.role = new RoleSession(update.requested);
-        }
+        replaceRole(attempt, update.requested);
         settings = update.requested;
         attempt.inputConfigured = settings.mode() == Mode.AUDIO && update.acknowledged.pcmInput()
                 && update.acknowledged.turnDetection() == settings.effectiveTurnDetection();
@@ -2394,6 +2398,13 @@ public final class RealtimeSession implements AutoCloseable {
             publish(State.READY, null);
         } else {
             statusChanged.run();
+        }
+    }
+
+    private void replaceRole(Attempt attempt, SessionSettings requested) {
+        if (attempt.role.definition() != requested.role()) {
+            attempt.role.cancel();
+            attempt.role = new RoleSession(requested);
         }
     }
 

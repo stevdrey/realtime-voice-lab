@@ -85,12 +85,35 @@ class RealtimeSettingsTest {
                     """, true);
             socket.updated(requested, null);
             assertEquals(DEFAULT, session.workspace().settings().values());
+            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
             assertTrue(session.workspace().settings().applying());
             write.complete(socket);
             assertEquals(requested, session.workspace().settings().values());
+            assertEquals(RoleDefinition.ENGLISH_COACH, session.workspace().settings().values().role());
             assertFalse(session.workspace().settings().applying());
             assertTrue(session.workspace().canSend());
             assertFalse(session.workspace().microphone().canStart());
+        }
+    }
+
+    @Test
+    void appliesARoleOnlyChangeLocallyWhileIdle() throws Exception {
+        try (var session = new RealtimeSession(transport, () -> {})) {
+            var socket = ready(session);
+            int writes = socket.writes.size();
+            var coach = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), DEFAULT.mode(), DEFAULT.instructions(),
+                    DEFAULT.turnDetection(), DEFAULT.toolPreset(), RoleDefinition.ENGLISH_COACH);
+
+            assertTrue(session.configure(coach, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertFalse(session.workspace().settings().applying());
+            assertEquals("english-coach", session.workspace().settings().values().role().id());
+            assertTrue(session.workspace().canSend());
+
+            assertTrue(session.configure(DEFAULT, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
+            assertTrue(session.workspace().canSend());
         }
     }
 
