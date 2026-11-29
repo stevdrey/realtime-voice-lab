@@ -19,7 +19,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.RealtimeTransport;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
-import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.WorkspaceCapability;
 import io.github.stevdrey.realtimevoicelab.realtime.ToyWorkspace;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
@@ -724,7 +724,7 @@ public final class WorkspaceController {
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
         renderConversation(workspace.turns(), mode, vad, restricted);
         renderMetrics(workspace);
-        boolean toyAvailable = settings.values().toolPreset() == ToolPreset.TOY_WORKSPACE;
+        boolean toyAvailable = settings.values().workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE;
         if (toyAvailable) {
             renderToy(workspace.toy());
         }

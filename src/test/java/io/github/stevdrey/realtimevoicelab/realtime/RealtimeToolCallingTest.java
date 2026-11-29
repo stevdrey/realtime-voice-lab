@@ -409,29 +409,47 @@ class RealtimeToolCallingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"cancel", "reconnect", "timeout"})
+    @ValueSource(strings = {"cancel", "disconnect", "reconnect", "timeout"})
     void queuedWorkspaceBatchCannotMutateAfterItLosesItsTurn(String ending) throws Exception {
-        connectWorkspace();
+        var defaults = SessionSettings.DEFAULT;
+        var coach = new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                RoleDefinition.ENGLISH_COACH.instructions(), defaults.turnDetection(), ToolPreset.TOY_WORKSPACE,
+                RoleDefinition.ENGLISH_COACH);
+        openSession(coach);
+        socket.updated(coach, null);
+        assertEquals(State.READY, session.status().state());
         var key = startTurn("old");
         socket.text(done("old", "completed", key, call("queued", "incrementCounter", "{\"delta\":5}"),
                 call("queued_theme", "applyWorkspaceTheme", "{\"theme\":\"ocean\"}"),
                 call("queued_widget", SET_WIDGET, ADD_COUNT)), true);
         assertEquals(1, workspaceTasks.size());
+        var oldSocket = socket;
         switch (ending) {
             case "cancel" -> session.cancelTurn();
-            case "reconnect" -> connectWorkspace();
+            case "disconnect" -> session.disconnect();
+            case "reconnect" -> {
+                openSession(SessionSettings.DEFAULT);
+                socket.updated();
+                assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
+            }
             case "timeout" -> now.addAndGet(RealtimeSession.TOOL_OUTPUT_TIMEOUT.toNanos());
             default -> throw new AssertionError(ending);
         }
         int writes = socket.writes.size();
+        int oldWrites = oldSocket.writes.size();
         workspaceTasks.removeFirst().run();
         assertEquals(writes, socket.writes.size());
+        assertEquals(oldWrites, oldSocket.writes.size());
         assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
         assertSame(WorkspaceAppearance.DEFAULT, session.appearance());
         assertSame(UiMutationState.INITIAL, layout.state());
         assertTrue(layout.audit().isEmpty());
         if ("timeout".equals(ending)) {
             assertFailure(Failure.ITEM_ACK_TIMEOUT);
+        } else if ("disconnect".equals(ending)) {
+            assertEquals(State.CLOSING, session.status().state());
+            socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+            assertEquals(State.DISCONNECTED, session.status().state());
         } else {
             assertTrue(session.workspace().canSend());
         }
@@ -600,9 +618,13 @@ class RealtimeToolCallingTest {
     }
 
     private void openWorkspaceSession() {
+        openSession(workspaceSettings());
+    }
+
+    private void openSession(SessionSettings settings) {
         session.disconnect();
         socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
-        assertTrue(session.configure(workspaceSettings(), State.DISCONNECTED));
+        assertTrue(session.configure(settings, State.DISCONNECTED));
         session.connect(RealtimeSession.DEFAULT_MODEL);
         socket = transport.attempts.getLast();
         socket.opened();
