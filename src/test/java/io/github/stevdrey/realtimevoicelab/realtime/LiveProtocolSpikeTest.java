@@ -20,12 +20,21 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LiveProtocolSpikeTest {
+    // The final session.closed snapshot also has status "active". The event type signals closure.
+    private static final String SESSION_SNAPSHOT = """
+            {"id":"live-fixture","model":"gpt-live-1.1","status":"active","expires_at":1800000000,
+             "instructions":"Delegate demo counter calculations.","input":[],
+             "audio":{"format":{"type":"audio/pcm","rate":24000},"output":{"voice":"marin"}},
+             "delegation":{"type":"client"},"store":false}
+            """.strip();
     private static final String STARTED = """
             {"type":"session.started","event_id":"started-1","client_event_id":"client-1",
-             "session":{"id":"live-fixture","model":"gpt-live-1.1","status":"active",
-                        "audio":{"format":{"type":"audio/pcm","rate":24000},"output":{"voice":"marin"}},
-                        "delegation":{"type":"client"},"store":false}}
-            """;
+             "session":%s}
+            """.formatted(SESSION_SNAPSHOT);
+    private static final String CLOSED = """
+            {"type":"session.closed","event_id":"closed-1","reason":"close_requested",
+             "client_event_id":"client-2","session":%s,"usage":{"seconds":6}}
+            """.formatted(SESSION_SNAPSHOT);
     private static final String AUDIO = """
             {"type":"session.output_audio.delta","delta":"AQACAA=="}
             """;
@@ -142,10 +151,7 @@ class LiveProtocolSpikeTest {
         assertTrue(playback.isEmpty());
 
         if (finalized) {
-            live.accept("""
-                    {"type":"session.closed","event_id":"closed-1","reason":"close_requested",
-                     "client_event_id":"client-2","session":{"id":"live-fixture"},"usage":{"seconds":6}}
-                    """);
+            live.accept(CLOSED);
         } else {
             live.connectionLost();
         }
