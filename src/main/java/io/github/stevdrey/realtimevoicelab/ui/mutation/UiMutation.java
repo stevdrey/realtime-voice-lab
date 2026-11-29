@@ -5,13 +5,13 @@ import java.util.Objects;
 
 /** Declarative layout intent with a stable component ID and a typed value. */
 public sealed interface UiMutation permits UiMutation.MoveTranscript, UiMutation.ResizeControl,
-        UiMutation.SetPanelVisibility {
+        UiMutation.SetPanelVisibility, UiMutation.SetWidgetPresence {
     String componentId();
 
     Property property();
 
     enum Property {
-        TRANSCRIPT_POSITION, CONTROL_SIZE, PANEL_VISIBILITY
+        TRANSCRIPT_POSITION, CONTROL_SIZE, PANEL_VISIBILITY, WIDGET_PRESENCE
     }
 
     enum TranscriptPosition {
@@ -24,6 +24,20 @@ public sealed interface UiMutation permits UiMutation.MoveTranscript, UiMutation
 
     enum PanelVisibility {
         WHEN_AVAILABLE, HIDDEN
+    }
+
+    enum Widget {
+        TURN_COUNT("turn-count"), INPUT_TRANSCRIPTION("input-transcription");
+
+        private final String id;
+
+        Widget(String id) {
+            this.id = id;
+        }
+
+        public String id() {
+            return id;
+        }
     }
 
     record MoveTranscript(String componentId, TranscriptPosition position) implements UiMutation {
@@ -59,6 +73,17 @@ public sealed interface UiMutation permits UiMutation.MoveTranscript, UiMutation
         @Override
         public Property property() {
             return Property.PANEL_VISIBILITY;
+        }
+    }
+
+    record SetWidgetPresence(String componentId, boolean present) implements UiMutation {
+        public SetWidgetPresence {
+            Objects.requireNonNull(componentId, "componentId");
+        }
+
+        @Override
+        public Property property() {
+            return Property.WIDGET_PRESENCE;
         }
     }
 

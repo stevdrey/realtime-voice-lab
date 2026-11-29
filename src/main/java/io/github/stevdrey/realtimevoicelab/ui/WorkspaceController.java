@@ -6,6 +6,7 @@ import java.math.RoundingMode;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -24,7 +25,12 @@ import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.TranscriptPosition;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Widget;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.AuditEntry;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.Origin;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationState;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeProfileStore;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -40,8 +46,10 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
@@ -91,6 +99,7 @@ public final class WorkspaceController {
     private final RealtimeSession session;
     private final ThemeProfileStore themeProfiles;
     private final WorkspaceTheme theme;
+    private final UiMutationHistory layoutHistory;
     private final Tooltip connectTooltip = new Tooltip();
     private final Tooltip micTooltip = new Tooltip();
     private final Tooltip costTooltip = new Tooltip();
@@ -106,6 +115,7 @@ public final class WorkspaceController {
     private MicGesture activeMicGesture;
     private boolean disposed;
     private WorkspaceLayout layout;
+    private List<AuditEntry> renderedLayoutAudit = List.of();
     private Stage settingsDialog;
     private RealtimeSession.State settingsDialogState;
 
@@ -118,6 +128,15 @@ public final class WorkspaceController {
     @FXML private CheckMenuItem transcriptOnRight;
     @FXML private CheckMenuItem largeMessageInput;
     @FXML private CheckMenuItem hideToyPanel;
+    @FXML private CheckMenuItem showTurnCount;
+    @FXML private CheckMenuItem showInputTranscription;
+    @FXML private MenuItem undoLayout;
+    @FXML private MenuItem resetLayout;
+    @FXML private CustomMenuItem layoutAuditItem;
+    @FXML private VBox layoutAudit;
+    @FXML private Region widgetStrip;
+    @FXML private Label turnCountWidget;
+    @FXML private Label inputTranscriptionWidget;
     @FXML private SplitPane mainPanels;
     @FXML private Button themeButton;
     @FXML private ThemeProfilesController themeProfilesController;
@@ -205,8 +224,9 @@ public final class WorkspaceController {
                         ThemeProfileStore themeProfiles, WorkspaceTheme theme) {
         this.themeProfiles = themeProfiles;
         this.theme = theme;
+        layoutHistory = new UiMutationHistory(this::renderLayout);
         session = new RealtimeSession(transport, this::scheduleRender, microphone, speaker,
-                this::scheduleInspectorRender, Platform::runLater);
+                this::scheduleInspectorRender, Platform::runLater, layoutHistory);
     }
 
     @FXML
@@ -259,6 +279,9 @@ public final class WorkspaceController {
             }
         });
         transcriptionSelector.setValue(TranscriptionModel.OFF);
+        inputTranscriptionWidget.textProperty().bind(Bindings.createStringBinding(
+                () -> "Transcription: " + transcriptionSelector.getConverter().toString(transcriptionSelector.getValue()),
+                transcriptionSelector.valueProperty()));
         var transcriptionHelp = "Optional. Select a model before connecting to display approximate microphone transcripts.";
         transcriptionSelector.setTooltip(new Tooltip(transcriptionHelp));
         transcriptionSelector.setAccessibleHelp(transcriptionHelp);
@@ -292,7 +315,9 @@ public final class WorkspaceController {
     }
 
     private void installLayoutControls() {
-        layout = new WorkspaceLayout(mainPanels, composer, toyPanel);
+        layout = new WorkspaceLayout(mainPanels, composer, toyPanel,
+                Map.of(Widget.TURN_COUNT, turnCountWidget, Widget.INPUT_TRANSCRIPTION, inputTranscriptionWidget),
+                widgetStrip);
         layoutError.managedProperty().bind(layoutError.visibleProperty());
         layoutButton.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
             if (event.getButton() == MouseButton.PRIMARY
@@ -307,8 +332,25 @@ public final class WorkspaceController {
             }
         });
         // Popup key events can reach the menu before the workspace's microphone filters.
-        EventHandler<KeyEvent> popupMicKeys = this::routeLayoutMicKeys;
-        transcriptOnRight.parentPopupProperty().addListener((observable, previous, popup) -> {
+        installLayoutPopupKeys(transcriptOnRight, this::routeLayoutMicKeys);
+        // JavaFX initially assigns the parent popup to submenu items, then moves them to a separate popup.
+        installLayoutPopupKeys(layoutAuditItem, event -> routeLayoutMicKeys(event));
+        transcriptOnRight.setOnAction(event -> changeLayout(new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT,
+                transcriptOnRight.isSelected() ? TranscriptPosition.RIGHT : TranscriptPosition.LEFT)));
+        largeMessageInput.setOnAction(event -> changeLayout(new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT,
+                largeMessageInput.isSelected() ? ControlSize.LARGE : ControlSize.STANDARD)));
+        hideToyPanel.setOnAction(event -> changeLayout(new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE,
+                hideToyPanel.isSelected() ? PanelVisibility.HIDDEN : PanelVisibility.WHEN_AVAILABLE)));
+        showTurnCount.setOnAction(event -> changeLayout(new UiMutation.SetWidgetPresence(Widget.TURN_COUNT.id(),
+                showTurnCount.isSelected())));
+        showInputTranscription.setOnAction(event -> changeLayout(new UiMutation.SetWidgetPresence(
+                Widget.INPUT_TRANSCRIPTION.id(), showInputTranscription.isSelected())));
+        undoLayout.setOnAction(event -> runLayoutAction(layoutHistory::undo));
+        resetLayout.setOnAction(event -> runLayoutAction(layoutHistory::reset));
+    }
+
+    private void installLayoutPopupKeys(MenuItem item, EventHandler<KeyEvent> popupMicKeys) {
+        item.parentPopupProperty().addListener((observable, previous, popup) -> {
             if (previous != null) {
                 previous.removeEventFilter(KeyEvent.ANY, popupMicKeys);
             }
@@ -316,15 +358,12 @@ public final class WorkspaceController {
                 popup.addEventFilter(KeyEvent.ANY, popupMicKeys);
             }
         });
-        transcriptOnRight.setOnAction(event -> changeLayout(new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT,
-                transcriptOnRight.isSelected() ? TranscriptPosition.RIGHT : TranscriptPosition.LEFT)));
-        largeMessageInput.setOnAction(event -> changeLayout(new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT,
-                largeMessageInput.isSelected() ? ControlSize.LARGE : ControlSize.STANDARD)));
-        hideToyPanel.setOnAction(event -> changeLayout(new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE,
-                hideToyPanel.isSelected() ? PanelVisibility.HIDDEN : PanelVisibility.WHEN_AVAILABLE)));
     }
 
     private void routeLayoutMicKeys(KeyEvent event) {
+        if (event.isConsumed()) {
+            return;
+        }
         if (event.getEventType() == KeyEvent.KEY_RELEASED) {
             releaseMicKey(event);
         } else if (event.getEventType() == KeyEvent.KEY_PRESSED) {
@@ -344,31 +383,75 @@ public final class WorkspaceController {
     }
 
     private void changeLayout(UiMutation operation) {
-        try {
-            applyLayout(new UiMutation.Batch(layout.state().version(), List.of(operation)));
-            layoutError.setVisible(false);
-        } catch (RuntimeException failure) {
-            // Keep the menu consistent with the committed layout after a view failure.
-            renderLayoutChoices();
-            layoutError.setVisible(true);
-            LOG.log(System.Logger.Level.WARNING, "Layout change failed: " + failure.getClass().getName());
+        runLayoutAction(() -> layoutHistory.apply(new UiMutation.Batch(layoutHistory.state().version(),
+                List.of(operation)), Origin.OPERATOR));
+    }
+
+    private void runLayoutAction(Runnable action) {
+        if (disposed) {
+            return;
         }
+        try {
+            action.run();
+        } catch (UiMutationHistory.ViewUpdateException failure) {
+            LOG.log(System.Logger.Level.WARNING, "Layout change failed: " + failure.getCause().getClass().getName());
+        }
+        renderLayoutChoices();
     }
 
     UiMutationRegistry.Result applyLayout(UiMutation.Batch batch) {
         if (!Platform.isFxApplicationThread() || disposed) {
             throw new IllegalStateException("Layout changes require an open workspace on the FX Application Thread");
         }
-        var result = layout.apply(batch);
+        var result = layoutHistory.apply(batch, Origin.OPERATOR);
         renderLayoutChoices();
         return result;
     }
 
+    private void renderLayout(UiMutationState next) {
+        try {
+            layout.render(next);
+        } catch (RuntimeException failure) {
+            if (Platform.isFxApplicationThread()) {
+                layoutError.setVisible(true);
+            }
+            throw failure;
+        }
+        // A rollback renders the committed revision and preserves feedback about the failed change.
+        if (next.version() > layoutHistory.state().version()) {
+            layoutError.setVisible(false);
+        }
+    }
+
     private void renderLayoutChoices() {
-        var current = layout.state();
+        var current = layoutHistory.state();
         transcriptOnRight.setSelected(current.transcriptPosition() == TranscriptPosition.RIGHT);
         largeMessageInput.setSelected(current.messageInputSize() == ControlSize.LARGE);
         hideToyPanel.setSelected(current.toyPanelVisibility() == PanelVisibility.HIDDEN);
+        showTurnCount.setSelected(current.widgets().contains(Widget.TURN_COUNT));
+        showInputTranscription.setSelected(current.widgets().contains(Widget.INPUT_TRANSCRIPTION));
+        undoLayout.setDisable(!layoutHistory.canUndo());
+        resetLayout.setDisable(!layoutHistory.canReset());
+        var audit = layoutHistory.audit();
+        if (!audit.equals(renderedLayoutAudit)) {
+            layoutAudit.getChildren().setAll(audit.stream().map(entry -> new Label(auditText(entry))).toList());
+            renderedLayoutAudit = audit;
+        }
+    }
+
+    private String auditText(AuditEntry entry) {
+        var action = switch (entry.action()) {
+            case CHANGE_LAYOUT -> "Layout change";
+            case ADD_WIDGET -> "Add widget";
+            case REMOVE_WIDGET -> "Remove widget";
+            case UNDO -> "Undo layout";
+            case RESET -> "Reset layout";
+            case WIDGET_REQUEST -> "Widget request";
+        };
+        var widget = entry.widget() == null ? "" : " (" + entry.widget().id() + ")";
+        var origin = entry.origin() == Origin.TOOL ? "Tool" : "Operator";
+        var outcome = entry.status().name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        return origin + " · " + action + widget + " · " + outcome + " (rev. " + entry.version() + ")";
     }
 
     private void showSettings() {
@@ -645,8 +728,10 @@ public final class WorkspaceController {
         if (toyAvailable) {
             renderToy(workspace.toy());
         }
-        layout.setToyAvailable(toyAvailable);
+        turnCountWidget.setText("Turns in history: " + workspace.turns().size());
+        layout.setToyAvailable(layoutHistory.state(), toyAvailable);
         hideToyPanel.setDisable(!toyAvailable);
+        renderLayoutChoices();
     }
 
     private void renderMetrics(RealtimeSession.Workspace workspace) {

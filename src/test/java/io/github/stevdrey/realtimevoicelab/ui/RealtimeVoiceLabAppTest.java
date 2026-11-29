@@ -18,7 +18,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
 import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
 import io.github.stevdrey.realtimevoicelab.realtime.FakeTransport;
@@ -54,9 +56,12 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.Menu;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SplitPane;
@@ -528,7 +533,7 @@ class RealtimeVoiceLabAppTest {
             });
             awaitOnFxThread(() -> themeProfile(stage).getItems().contains("custom"), "Profile list did not load");
             assertTrue(session.sendText("Apply Ocean"));
-            var turn = acknowledgeThemeInput(socket, mapper);
+            var turn = acknowledgeToolInput(socket, mapper);
             var initial = session.appearance();
             var expected = initial.apply(BuiltIn.OCEAN);
             onFxThread(() -> {
@@ -1227,7 +1232,7 @@ class RealtimeVoiceLabAppTest {
         var stage = onFxThread(Stage::new);
         var store = new ThemeProfileStore(directory);
         try {
-            var socket = connectTextThemeTools(stage, store);
+            var socket = connectTextWorkspaceTools(stage, store);
             requestOceanPreview(stage, socket, "first");
             onFxThread(() -> {
                 var scene = stage.getScene();
@@ -1342,10 +1347,10 @@ class RealtimeVoiceLabAppTest {
         var mapper = new ObjectMapper();
         var windowFocus = new SimpleBooleanProperty(true);
         try {
-            var socket = connectTextThemeTools(stage, new ThemeProfileStore(directory), windowFocus);
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory), windowFocus);
             prepareOceanThemeAction(stage, socket, undo);
 
-            var turn = startThemeTurn(stage, socket, mapper, "Show the default theme");
+            var turn = startTextToolTurn(stage, socket, mapper, "Show the default theme");
             onFxThread(() -> {
                 themeButton(stage, "#theme-button").fire();
                 themeButton(stage, buttonId).requestFocus();
@@ -1410,9 +1415,9 @@ class RealtimeVoiceLabAppTest {
         boolean undo = action == ThemeAction.UNDO;
         var mapper = new ObjectMapper();
         try {
-            var socket = connectTextThemeTools(stage, new ThemeProfileStore(directory));
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory));
             prepareOceanThemeAction(stage, socket, undo);
-            var turn = startThemeTurn(stage, socket, mapper, "Show the default theme");
+            var turn = startTextToolTurn(stage, socket, mapper, "Show the default theme");
             onFxThread(() -> {
                 themeButton(stage, "#theme-button").fire();
                 return null;
@@ -1498,7 +1503,7 @@ class RealtimeVoiceLabAppTest {
         var stage = onFxThread(Stage::new);
         var windowFocus = new SimpleBooleanProperty(true);
         try {
-            var socket = connectTextThemeTools(stage, new ThemeProfileStore(directory), windowFocus);
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory), windowFocus);
             requestOceanPreview(stage, socket, "initial");
             onFxThread(() -> {
                 themeButton(stage, "#theme-button").fire();
@@ -1535,11 +1540,11 @@ class RealtimeVoiceLabAppTest {
         windowFocus.set(true);
     }
 
-    private FakeTransport.Socket connectTextThemeTools(Stage stage, ThemeProfileStore store) throws Exception {
-        return connectTextThemeTools(stage, store, stage.focusedProperty());
+    private FakeTransport.Socket connectTextWorkspaceTools(Stage stage, ThemeProfileStore store) throws Exception {
+        return connectTextWorkspaceTools(stage, store, stage.focusedProperty());
     }
 
-    private FakeTransport.Socket connectTextThemeTools(Stage stage, ThemeProfileStore store,
+    private FakeTransport.Socket connectTextWorkspaceTools(Stage stage, ThemeProfileStore store,
                                                        ObservableBooleanValue windowFocus) throws Exception {
         var transport = new FakeTransport();
         var defaults = SessionSettings.DEFAULT;
@@ -1570,11 +1575,16 @@ class RealtimeVoiceLabAppTest {
 
     private void requestOceanPreview(Stage stage, FakeTransport.Socket socket, String id) throws Exception {
         var mapper = new ObjectMapper();
-        var turn = startThemeTurn(stage, socket, mapper, "Preview Ocean");
+        var turn = startTextToolTurn(stage, socket, mapper, "Preview Ocean");
         completeThemeToolCall(socket, mapper, id, turn, "previewWorkspaceTheme", "ocean");
         awaitOnFxThread(() -> "Theme preview".equals(themeButton(stage, "#theme-button").getText()),
                 "Theme preview did not render");
         var output = mapper.readTree(socket.writes.getLast()).path("item");
+        finishToolTurn(socket, mapper, id, output);
+    }
+
+    private void finishToolTurn(FakeTransport.Socket socket, ObjectMapper mapper, String id, JsonNode output)
+            throws Exception {
         assertEquals("function_call_output", output.path("type").textValue());
         socket.text(mapper.createObjectNode().put("type", "conversation.item.added")
                 .set("item", output).toString(), true);
@@ -1586,7 +1596,7 @@ class RealtimeVoiceLabAppTest {
                 """.formatted(id, followUp.at("/response/metadata/rvl_turn").textValue()), true);
     }
 
-    private String startThemeTurn(Stage stage, FakeTransport.Socket socket, ObjectMapper mapper, String prompt)
+    private String startTextToolTurn(Stage stage, FakeTransport.Socket socket, ObjectMapper mapper, String prompt)
             throws Exception {
         onFxThread(() -> {
             var composer = (TextField) stage.getScene().lookup("#text-composer");
@@ -1595,10 +1605,10 @@ class RealtimeVoiceLabAppTest {
             composer.requestFocus();
             return null;
         });
-        return acknowledgeThemeInput(socket, mapper);
+        return acknowledgeToolInput(socket, mapper);
     }
 
-    private String acknowledgeThemeInput(FakeTransport.Socket socket, ObjectMapper mapper) throws Exception {
+    private String acknowledgeToolInput(FakeTransport.Socket socket, ObjectMapper mapper) throws Exception {
         var input = mapper.readTree(socket.writes.getLast()).path("item");
         assertEquals("message", input.path("type").textValue());
         socket.text(mapper.createObjectNode().put("type", "conversation.item.added")
@@ -1610,12 +1620,17 @@ class RealtimeVoiceLabAppTest {
 
     private void completeThemeToolCall(FakeTransport.Socket socket, ObjectMapper mapper, String id, String turn,
                                        String tool, String theme) {
+        completeToolCall(socket, mapper, id, turn, tool, mapper.createObjectNode().put("theme", theme));
+    }
+
+    private void completeToolCall(FakeTransport.Socket socket, ObjectMapper mapper, String id, String turn,
+                                  String tool, ObjectNode arguments) {
         var event = mapper.createObjectNode().put("type", "response.done");
         var response = event.putObject("response").put("id", id).put("status", "completed");
         response.putObject("metadata").put("rvl_turn", turn);
         response.putArray("output").addObject().put("type", "function_call").put("status", "completed")
                 .put("call_id", id + "-tool").put("name", tool)
-                .put("arguments", mapper.createObjectNode().put("theme", theme).toString());
+                .put("arguments", arguments.toString());
         socket.text(event.toString(), true);
     }
 
@@ -1638,12 +1653,13 @@ class RealtimeVoiceLabAppTest {
     }
 
     @Test
-    void voiceToolChangesRenderOnFxThreadAndStayInsideTheToyPanel() throws Exception {
+    void voiceToolChangesRenderOnFxThreadAndKeepTheWorkspaceUsable() throws Exception {
         var transport = new FakeTransport();
         var microphone = new FakeMicrophone();
         var speaker = new FakeSpeaker();
         var stage = onFxThread(Stage::new);
         var counterRenderedOnFx = new AtomicBoolean();
+        var widgetRenderedOnFx = new AtomicBoolean();
         var defaults = SessionSettings.DEFAULT;
         var settings = new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(), defaults.instructions(),
                 defaults.turnDetection(), ToolPreset.TOY_WORKSPACE);
@@ -1665,6 +1681,9 @@ class RealtimeVoiceLabAppTest {
                 assertEquals("Counter: 0", counter.getText());
                 counter.textProperty().addListener((observable, oldValue, newValue) ->
                         counterRenderedOnFx.set(Platform.isFxApplicationThread()));
+                var widget = scene.lookup("#widget-turn-count");
+                widget.visibleProperty().addListener((observable, oldValue, newValue) ->
+                        widgetRenderedOnFx.set(Platform.isFxApplicationThread()));
                 connectButton(stage).fire();
                 return null;
             });
@@ -1697,14 +1716,17 @@ class RealtimeVoiceLabAppTest {
                       {"type":"function_call","status":"completed","call_id":"theme","name":"setTheme",
                        "arguments":"{\\"theme\\":\\"midnight\\"}"},
                       {"type":"function_call","status":"completed","call_id":"count","name":"incrementCounter",
-                       "arguments":"{\\"delta\\":3}"}
+                       "arguments":"{\\"delta\\":3}"},
+                      {"type":"function_call","status":"completed","call_id":"widget","name":"setWorkspaceWidget",
+                       "arguments":"{\\"widget\\":\\"turn-count\\",\\"action\\":\\"add\\"}"}
                      ]}}
                     """, true);
             awaitOnFxThread(() -> ((Label) stage.getScene().lookup("#toy-counter")).getText().equals("Counter: 3"),
                     "Tool results did not reach the toy panel");
             assertTrue(counterRenderedOnFx.get());
+            assertTrue(widgetRenderedOnFx.get());
             var mapper = new ObjectMapper();
-            for (var id : List.of("color", "theme", "count")) {
+            for (var id : List.of("color", "theme", "count", "widget")) {
                 var output = mapper.readTree(socket.writes.getLast()).path("item");
                 assertEquals("function_call_output", output.path("type").textValue());
                 assertEquals(id, output.path("call_id").textValue());
@@ -1747,6 +1769,9 @@ class RealtimeVoiceLabAppTest {
                 assertEquals(Color.web("#4ade80"), swatch.getBackground().getFills().getFirst().getFill());
                 assertEquals("Color: green", ((Label) scene.lookup("#toy-color")).getText());
                 assertEquals("Theme: midnight", ((Label) scene.lookup("#toy-theme")).getText());
+                var widget = (Label) scene.lookup("#widget-turn-count");
+                assertTrue(widget.isVisible() && widget.isManaged());
+                assertEquals("Turns in history: 1", widget.getText());
                 var panelBounds = toy.localToScene(toy.getBoundsInLocal());
                 var metrics = scene.lookup("#metrics");
                 var metricsBounds = metrics.localToScene(metrics.getBoundsInLocal());
@@ -2814,7 +2839,145 @@ class RealtimeVoiceLabAppTest {
     }
 
     private enum LayoutPttEnd {
-        SELECT_THEN_RELEASE, RELEASE_THEN_SELECT, ESCAPE
+        SELECT_THEN_RELEASE, RELEASE_THEN_SELECT, ESCAPE, AUDIT_ESCAPE
+    }
+
+    @Test
+    void showsLayoutFailureUntilAToolRetrySucceeds(@TempDir Path directory) throws Exception {
+        var stage = onFxThread(Stage::new);
+        var mapper = new ObjectMapper();
+        try {
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory));
+            var widget = onFxThread(() -> {
+                var scene = stage.getScene();
+                assertFalse(scene.lookup("#layout-error").isVisible());
+                var count = scene.lookup("#widget-turn-count");
+                // Reject the visibility update while allowing the previous layout to render again.
+                count.visibleProperty().bind(new SimpleBooleanProperty(false));
+                return count;
+            });
+            var arguments = mapper.createObjectNode().put("widget", "turn-count").put("action", "add");
+            var turn = startTextToolTurn(stage, socket, mapper, "Show turn count");
+            completeToolCall(socket, mapper, "widget-failure", turn, "setWorkspaceWidget", arguments);
+            awaitOnFxThread(() -> stage.getScene().lookup("#layout-error").isVisible(),
+                    "The failed tool change did not show the layout error");
+            var failedOutput = mapper.readTree(socket.writes.getLast()).path("item");
+            assertEquals(mapper.readTree("{\"ok\":false,\"error\":\"view_failed\"}"),
+                    mapper.readTree(failedOutput.path("output").asText()));
+            onFxThread(() -> {
+                var error = (Label) stage.getScene().lookup("#layout-error");
+                assertEquals("Layout change could not be applied.", error.getText());
+                assertTrue(error.isManaged());
+                assertFalse(widget.isVisible());
+                assertTrue(layoutCommand(stage, "undo-layout").isDisable());
+                widget.visibleProperty().unbind();
+                return null;
+            });
+            finishToolTurn(socket, mapper, "widget-failure", failedOutput);
+
+            turn = startTextToolTurn(stage, socket, mapper, "Show turn count again");
+            completeToolCall(socket, mapper, "widget-retry", turn, "setWorkspaceWidget", arguments);
+            awaitOnFxThread(widget::isVisible, "The tool retry did not add the widget");
+            var retryOutput = mapper.readTree(socket.writes.getLast()).path("item");
+            assertEquals(mapper.readTree("{\"ok\":true,\"changed\":true}"),
+                    mapper.readTree(retryOutput.path("output").asText()));
+            onFxThread(() -> {
+                var error = stage.getScene().lookup("#layout-error");
+                assertFalse(error.isVisible(), "A successful tool retry should clear the layout error");
+                assertFalse(error.isManaged());
+                return null;
+            });
+            finishToolTurn(socket, mapper, "widget-retry", retryOutput);
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void addsAndUndoesWidgetsThroughLayoutAndDisplaysRedactedToolActivity(@TempDir Path directory) throws Exception {
+        var stage = onFxThread(Stage::new);
+        var mapper = new ObjectMapper();
+        try {
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory));
+            onFxThread(() -> {
+                assertFalse(stage.getScene().lookup("#workspace-widgets").isManaged());
+                assertTrue(layoutCommand(stage, "undo-layout").isDisable());
+                assertTrue(layoutCommand(stage, "reset-layout").isDisable());
+                layoutMenu(stage).show();
+                return null;
+            });
+            awaitOnFxThread(() -> layoutItem(stage, "show-turn-count").getStyleableNode() != null,
+                    "The widget option did not render");
+            onFxThread(() -> {
+                clickWithRobot(layoutItem(stage, "show-turn-count").getStyleableNode());
+                return null;
+            });
+            awaitOnFxThread(() -> stage.getScene().lookup("#widget-turn-count").isVisible(),
+                    "Choosing the widget did not add it");
+            onFxThread(() -> {
+                var count = (Label) stage.getScene().lookup("#widget-turn-count");
+                assertEquals("Turns in history: 0", count.getText());
+                assertTrue(count.isManaged());
+                assertTrue(stage.getScene().lookup("#workspace-widgets").isManaged());
+                return null;
+            });
+
+            var turn = startTextToolTurn(stage, socket, mapper, "Show transcription status");
+            completeToolCall(socket, mapper, "synthetic-private-id", turn, "setWorkspaceWidget",
+                    mapper.createObjectNode().put("widget", "input-transcription").put("action", "add"));
+            awaitOnFxThread(() -> stage.getScene().lookup("#widget-input-transcription").isVisible(),
+                    "The authorized tool did not add the widget");
+            var output = mapper.readTree(socket.writes.getLast()).path("item");
+            assertEquals(mapper.readTree("{\"ok\":true,\"changed\":true}"),
+                    mapper.readTree(output.path("output").textValue()));
+
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var transcription = (Label) scene.lookup("#widget-input-transcription");
+                assertEquals("Transcription: Off", transcription.getText());
+                assertEquals("Turns in history: 1", ((Label) scene.lookup("#widget-turn-count")).getText());
+                assertSame(scene.lookup("#text-composer"), scene.getFocusOwner());
+                assertTrue(layoutItem(stage, "show-input-transcription").isSelected());
+                layoutCommand(stage, "undo-layout").fire();
+                assertFalse(transcription.isManaged());
+                assertFalse(layoutItem(stage, "show-input-transcription").isSelected());
+                return null;
+            });
+            socket.text(mapper.createObjectNode().put("type", "conversation.item.added").set("item", output).toString(),
+                    true);
+            assertEquals("none", mapper.readTree(socket.writes.getLast()).at("/response/tool_choice").textValue());
+
+            var activity = onFxThread(() -> {
+                var scene = stage.getScene();
+                assertFalse(scene.lookup("#widget-input-transcription").isVisible());
+                layoutCommand(stage, "reset-layout").fire();
+                assertFalse(scene.lookup("#workspace-widgets").isManaged());
+                assertTrue(layoutCommand(stage, "reset-layout").isDisable());
+                layoutCommand(stage, "undo-layout").fire();
+                assertTrue(scene.lookup("#widget-turn-count").isVisible());
+                assertTrue(layoutItem(stage, "show-turn-count").isSelected());
+                layoutMenu(stage).show();
+                return hoverLayoutActivity(stage);
+            });
+            awaitOnFxThread(() -> showsLayoutActivity(activity), "The activity submenu did not open");
+            onFxThread(() -> {
+                var entries = activity.getChildren().stream().map(node -> ((Label) node).getText()).toList();
+                assertEquals(5, entries.size());
+                assertEquals("Operator · Undo layout · applied (rev. 5)", entries.getFirst());
+                assertTrue(entries.stream().anyMatch(text -> text.equals(
+                        "Tool · Add widget (input-transcription) · applied (rev. 2)")));
+                assertTrue(entries.stream().noneMatch(text -> text.contains("synthetic-private-id")));
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
     }
 
     @ParameterizedTest
@@ -2873,7 +3036,16 @@ class RealtimeVoiceLabAppTest {
                 }
                 return null;
             });
-            if (end == LayoutPttEnd.ESCAPE) {
+            if (end == LayoutPttEnd.AUDIT_ESCAPE) {
+                var activity = onFxThread(() -> hoverLayoutActivity(stage));
+                awaitOnFxThread(() -> showsLayoutActivity(activity), "Layout activity did not open during capture");
+                onFxThread(() -> {
+                    assertTrue(hasRecordingLevel(stage));
+                    new Robot().keyType(KeyCode.ESCAPE);
+                    return null;
+                });
+            }
+            if (end == LayoutPttEnd.ESCAPE || end == LayoutPttEnd.AUDIT_ESCAPE) {
                 awaitOnFxThread(() -> !layoutMenu(stage).isShowing() && microphone.closes.get() == 1,
                         "Escape did not cancel the recording and dismiss Layout");
                 onFxThread(() -> {
@@ -3037,8 +3209,24 @@ class RealtimeVoiceLabAppTest {
     }
 
     private CheckMenuItem layoutItem(Stage stage, String id) {
-        return (CheckMenuItem) layoutMenu(stage).getItems().stream().filter(item -> id.equals(item.getId()))
+        return (CheckMenuItem) layoutCommand(stage, id);
+    }
+
+    private MenuItem layoutCommand(Stage stage, String id) {
+        return layoutMenu(stage).getItems().stream().filter(item -> id.equals(item.getId()))
                 .findFirst().orElseThrow();
+    }
+
+    private VBox hoverLayoutActivity(Stage stage) {
+        var auditMenu = (Menu) layoutCommand(stage, "layout-activity");
+        var row = auditMenu.getStyleableNode();
+        var bounds = row.localToScreen(row.getBoundsInLocal());
+        new Robot().mouseMove(bounds.getCenterX(), bounds.getCenterY());
+        return (VBox) ((CustomMenuItem) auditMenu.getItems().getFirst()).getContent();
+    }
+
+    private boolean showsLayoutActivity(VBox activity) {
+        return activity.getScene() != null && activity.getScene().getWindow().isShowing();
     }
 
     @Test

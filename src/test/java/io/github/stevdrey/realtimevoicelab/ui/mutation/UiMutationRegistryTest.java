@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,7 +25,9 @@ import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibilit
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Property;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ResizeControl;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetPanelVisibility;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetWidgetPresence;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.TranscriptPosition;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Widget;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry.Status;
 
 class UiMutationRegistryTest {
@@ -35,7 +38,8 @@ class UiMutationRegistryTest {
     void registersOnlyStableComponentAndPropertyPairs() {
         var properties = registry.allowedProperties();
         assertEquals(Map.of("transcript", Property.TRANSCRIPT_POSITION, "message-input", Property.CONTROL_SIZE,
-                "toy-workspace", Property.PANEL_VISIBILITY), properties);
+                "toy-workspace", Property.PANEL_VISIBILITY, "turn-count", Property.WIDGET_PRESENCE,
+                "input-transcription", Property.WIDGET_PRESENCE), properties);
         assertThrows(UnsupportedOperationException.class, () -> properties.put("mic-button", Property.CONTROL_SIZE));
     }
 
@@ -83,6 +87,35 @@ class UiMutationRegistryTest {
 
         assertEquals(Status.DUPLICATE_PROPERTY, result.status());
         assertSame(INITIAL, result.state());
+    }
+
+    @Test
+    void addsDistinctWidgetsInOneRevisionAndRejectsDuplicateIdsAtomically() {
+        var count = new SetWidgetPresence(Widget.TURN_COUNT.id(), true);
+        var transcription = new SetWidgetPresence(Widget.INPUT_TRANSCRIPTION.id(), true);
+        var removeCount = new SetWidgetPresence(Widget.TURN_COUNT.id(), false);
+        var duplicate = registry.evaluate(INITIAL, new Batch(0, List.of(moveRight, count, removeCount)));
+        assertEquals(Status.DUPLICATE_WIDGET, duplicate.status());
+        assertSame(INITIAL, duplicate.state());
+
+        var added = registry.evaluate(INITIAL, new Batch(0, List.of(count, transcription)));
+        assertEquals(Status.APPLIED, added.status());
+        assertEquals(1, added.state().version());
+        assertEquals(Set.of(Widget.TURN_COUNT, Widget.INPUT_TRANSCRIPTION), added.state().widgets());
+        assertThrows(UnsupportedOperationException.class, () -> added.state().widgets().clear());
+
+        var existing = registry.evaluate(added.state(), new Batch(1, List.of(moveRight, count)));
+        assertEquals(Status.DUPLICATE_WIDGET, existing.status());
+        assertSame(added.state(), existing.state());
+        var removed = registry.evaluate(added.state(), new Batch(1, List.of(removeCount)));
+        assertEquals(Status.APPLIED, removed.status());
+        assertEquals(Set.of(Widget.INPUT_TRANSCRIPTION), removed.state().widgets());
+        assertEquals(Status.UNCHANGED, registry.evaluate(removed.state(), new Batch(2, List.of(removeCount))).status());
+
+        var protectedControl = registry.evaluate(added.state(), new Batch(1,
+                List.of(removeCount, new SetWidgetPresence("mic-button", false))));
+        assertEquals(Status.UNKNOWN_COMPONENT, protectedControl.status());
+        assertSame(added.state(), protectedControl.state());
     }
 
     @Test
