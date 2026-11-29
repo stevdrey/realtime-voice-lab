@@ -27,3 +27,19 @@ DISCONNECTED → CONNECTING → READY → CAPTURING / RESPONDING → READY → C
 
 ## Data
 In-memory session context only, no durable database. Model configuration, active turn, tool-call IDs, aggregate usage and bounded redacted event history. No default transcript or audio exports. Credentials from local environment. Model/network failures must not lead to automatic retry loops.
+
+## Declarative workspace mutations
+
+The `ui.mutation` package treats a layout change as data. Logical component IDs are exact, case-sensitive contract values, independent of FXML IDs and CSS selectors. The registry accepts these pairs.
+
+| Component ID | Operation | Allowed values | Initial value |
+|---|---|---|---|
+| `transcript` | Move the conversation panel | `LEFT`, `RIGHT` | `LEFT` |
+| `message-input` | Resize the composer text field | `STANDARD`, `LARGE` | `STANDARD` |
+| `toy-workspace` | Set the optional toy panel's visibility preference | `WHEN_AVAILABLE`, `HIDDEN` | `WHEN_AVAILABLE` |
+
+`WHEN_AVAILABLE` defers to the existing tool preset. The microphone, turn cancellation and connection controls are outside the mutation registry. The typed values carry layout intent without accepting code, CSS, selectors, arbitrary dimensions or JavaFX objects.
+
+A batch carries the expected layout version and one to three operations with distinct targets. The registry evaluates it against an immutable snapshot. An accepted change returns a new snapshot and advances the version once. An unchanged or rejected batch returns the original snapshot. Version mismatches, unknown IDs and forbidden properties produce fixed statuses without echoing input.
+
+[RVL-019](https://github.com/stevdrey/realtime-voice-lab/issues/52) defines the domain contract. [RVL-020](https://github.com/stevdrey/realtime-voice-lab/issues/53) owns scene-graph integration. The workspace owner must evaluate against its current snapshot and serialize evaluation, rendering and commit on the FX Application Thread. Existing session authorization and cancellation still govern any future voice entry point.
