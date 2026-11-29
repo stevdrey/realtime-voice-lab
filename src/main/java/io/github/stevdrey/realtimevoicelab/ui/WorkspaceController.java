@@ -62,6 +62,7 @@ import javafx.util.Duration;
 import javafx.util.StringConverter;
 
 public final class WorkspaceController {
+    private static final System.Logger LOG = System.getLogger(WorkspaceController.class.getName());
     private static final double MIN_EQUAL_METRIC_WIDTH = 100;
     private static final double NARROW_METRICS_WIDTH = 280;
     private static final double COMPACT_WORKSPACE_HEIGHT = 620;
@@ -112,6 +113,7 @@ public final class WorkspaceController {
     private VBox root;
 
     @FXML private StackPane sceneRoot;
+    @FXML private Label layoutError;
     @FXML private MenuButton layoutButton;
     @FXML private CheckMenuItem transcriptOnRight;
     @FXML private CheckMenuItem largeMessageInput;
@@ -291,6 +293,7 @@ public final class WorkspaceController {
 
     private void installLayoutControls() {
         layout = new WorkspaceLayout(mainPanels, composer, toyPanel);
+        layoutError.managedProperty().bind(layoutError.visibleProperty());
         layoutButton.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
             if (event.getButton() == MouseButton.PRIMARY
                     && (activeMicGesture == MicGesture.SPACE || activeMicGesture == MicGesture.ENTER)) {
@@ -329,6 +332,11 @@ public final class WorkspaceController {
                 finishMicGesture(false);
                 layoutButton.hide();
                 event.consume();
+            } else if (event.getCode() == KeyCode.ESCAPE && session.stopListening()) {
+                // Match the workspace's Escape, which stops VAD listening when no key is held.
+                layoutButton.hide();
+                renderSession();
+                event.consume();
             } else {
                 consumeMicKeyRepeat(event);
             }
@@ -338,11 +346,12 @@ public final class WorkspaceController {
     private void changeLayout(UiMutation operation) {
         try {
             applyLayout(new UiMutation.Batch(layout.state().version(), List.of(operation)));
-            layoutButton.setTooltip(null);
+            layoutError.setVisible(false);
         } catch (RuntimeException failure) {
             // Keep the menu consistent with the committed layout after a view failure.
             renderLayoutChoices();
-            layoutButton.setTooltip(new Tooltip("The layout change could not be applied."));
+            layoutError.setVisible(true);
+            LOG.log(System.Logger.Level.WARNING, "Layout change failed: " + failure.getClass().getName());
         }
     }
 
@@ -637,6 +646,7 @@ public final class WorkspaceController {
             renderToy(workspace.toy());
         }
         layout.setToyAvailable(toyAvailable);
+        hideToyPanel.setDisable(!toyAvailable);
     }
 
     private void renderMetrics(RealtimeSession.Workspace workspace) {

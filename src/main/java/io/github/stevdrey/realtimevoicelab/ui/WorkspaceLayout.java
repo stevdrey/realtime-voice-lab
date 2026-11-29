@@ -31,6 +31,7 @@ final class WorkspaceLayout {
         this.toyPanel = toyPanel;
 
         // Mirror the split pane's slots without detaching either subtree or mirroring its content.
+        // The workspace is left-to-right only; an RTL scene would need a base orientation here.
         panels.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
         panels.getItems().forEach(panel -> panel.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT));
         toyPanel.managedProperty().bind(toyPanel.visibleProperty());
@@ -46,7 +47,11 @@ final class WorkspaceLayout {
             try {
                 render(result.state());
             } catch (RuntimeException failure) {
-                render(state);
+                try {
+                    render(state);
+                } catch (RuntimeException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
                 throw failure;
             }
             state = result.state();
