@@ -1996,8 +1996,7 @@ public final class RealtimeSession implements AutoCloseable {
         }
         if (preset == ToolPreset.TOY_WORKSPACE) {
             // A deadline callback can be waiting for this monitor while the batch is evaluated.
-            long observedAt = nanoTime.getAsLong();
-            if (!withinSessionTime(attempt, observedAt) || !withinToolOutputTime(attempt, exchange, observedAt)) {
+            if (!withinWorkspaceToolDeadlines(attempt, exchange)) {
                 return;
             }
             toyWorkspace = workspace;
@@ -2005,18 +2004,27 @@ public final class RealtimeSession implements AutoCloseable {
             appearanceRevision = nextAppearanceRevision;
             previewTurn = nextPreviewTurn;
         }
-        exchange.completeExecution(toolOutputs(preset, calls, results, turn.layoutRevision));
-        advanceTurn(attempt);
-        statusChanged.run();
+        completeToolExecution(attempt, turn, exchange, calls, results);
     }
 
-    private List<ToolExchange.Output> toolOutputs(ToolPreset preset, List<JsonNode> calls, List<LocalTools.Result> results,
-                                                  long layoutRevision) {
+    private boolean withinWorkspaceToolDeadlines(Attempt attempt, ToolExchange exchange) {
+        long observedAt = nanoTime.getAsLong();
+        return withinSessionTime(attempt, observedAt) && withinToolOutputTime(attempt, exchange, observedAt);
+    }
+
+    private void completeToolExecution(Attempt attempt, ConversationTurn turn, ToolExchange exchange,
+                                       List<JsonNode> calls, List<LocalTools.Result> results) {
         var outputs = new ArrayList<ToolExchange.Output>();
+        long layoutRevision = turn.layoutRevision;
         for (int index = 0; index < results.size(); index++) {
             var call = calls.get(index);
             var result = results.get(index);
             var output = result.output();
+            boolean widgetCall = localTools.isWidgetCall(settings.toolPreset(), call);
+            // Each widget has its own FX transaction. The previous render may have used the remaining time.
+            if (widgetCall && !withinWorkspaceToolDeadlines(attempt, exchange)) {
+                return;
+            }
             if (result.widget() != null) {
                 try {
                     var change = layoutHistory.apply(new Batch(layoutRevision, List.of(result.widget())), Origin.TOOL);
@@ -2031,12 +2039,14 @@ public final class RealtimeSession implements AutoCloseable {
                 } catch (ViewUpdateException failure) {
                     output.put("ok", false).put("error", "view_failed");
                 }
-            } else if (localTools.isWidgetCall(preset, call)) {
+            } else if (widgetCall) {
                 layoutHistory.recordInvalidWidgetRequest();
             }
             outputs.add(new ToolExchange.Output(call.path("call_id").textValue(), output.toString()));
         }
-        return outputs;
+        exchange.completeExecution(outputs);
+        advanceTurn(attempt);
+        statusChanged.run();
     }
 
     private void finishVoiceResponse(Attempt attempt, ConversationTurn turn, JsonNode response,

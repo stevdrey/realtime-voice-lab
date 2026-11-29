@@ -51,7 +51,8 @@ class RealtimeToolCallingTest {
     private final FakeTransport transport = new FakeTransport();
     private final ArrayDeque<Runnable> workspaceTasks = new ArrayDeque<>();
     private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(1).toNanos());
-    private final UiMutationHistory layout = new UiMutationHistory(state -> {});
+    private Runnable renderLayout = () -> {};
+    private final UiMutationHistory layout = new UiMutationHistory(state -> renderLayout.run());
     private LongSupplier clock = now::get;
     private CompletableFuture<Void> latestDeadline;
     private final RealtimeSession session = new RealtimeSession(transport, () -> {},
@@ -442,6 +443,36 @@ class RealtimeToolCallingTest {
         assertSame(UiMutationState.INITIAL, layout.state());
         assertTrue(layout.audit().isEmpty());
         assertFalse(socket.writes.stream().skip(writes).anyMatch(write -> write.contains("\"function_call_output\"")));
+        if (failure == Failure.SESSION_LIMIT) {
+            assertEquals(State.CLOSING, session.status().state());
+            socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+            assertEquals(new RealtimeSession.Status(State.ERROR, failure), session.status());
+        } else {
+            assertFailure(failure);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Failure.class, names = {"ITEM_ACK_TIMEOUT", "SESSION_LIMIT"})
+    void stopsStartingWidgetChangesWhenADeadlineExpiresDuringRendering(Failure failure) throws Exception {
+        connectWorkspace();
+        if (failure == Failure.SESSION_LIMIT) {
+            now.addAndGet(RealtimeSession.MAX_SESSION_TIME.toNanos() - 1);
+        }
+        var key = startTurn("two_widgets");
+        socket.text(done("two_widgets", "completed", key, call("first", SET_WIDGET, ADD_COUNT),
+                call("second", SET_WIDGET, "{\"widget\":\"input-transcription\",\"action\":\"add\"}")), true);
+        if (failure == Failure.ITEM_ACK_TIMEOUT) {
+            now.addAndGet(RealtimeSession.TOOL_OUTPUT_TIMEOUT.toNanos() - 1);
+        }
+        // Let the first view update begin before the limit and use the remaining time.
+        renderLayout = () -> now.incrementAndGet();
+        workspaceTasks.removeFirst().run();
+
+        assertEquals(Set.of(Widget.TURN_COUNT), layout.state().widgets());
+        assertEquals(1, layout.audit().size());
+        assertEquals(Widget.TURN_COUNT, layout.audit().getFirst().widget());
+        assertFalse(socket.writes.stream().anyMatch(write -> write.contains("\"function_call_output\"")));
         if (failure == Failure.SESSION_LIMIT) {
             assertEquals(State.CLOSING, session.status().state());
             socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
