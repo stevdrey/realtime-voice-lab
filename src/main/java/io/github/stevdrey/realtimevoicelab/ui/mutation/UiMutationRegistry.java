@@ -2,6 +2,7 @@ package io.github.stevdrey.realtimevoicelab.ui.mutation;
 
 import java.util.EnumSet;
 import java.util.Map;
+import java.util.Objects;
 
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.MoveTranscript;
@@ -20,12 +21,21 @@ public final class UiMutationRegistry {
             MESSAGE_INPUT, Property.CONTROL_SIZE,
             TOY_WORKSPACE, Property.PANEL_VISIBILITY);
 
+    // evaluate() keys state slots and duplicate detection by property, so each property needs exactly one component.
+    static {
+        if (EnumSet.copyOf(ALLOWED_PROPERTIES.values()).size() != ALLOWED_PROPERTIES.size()) {
+            throw new IllegalStateException("Each mutation property must map to exactly one component");
+        }
+    }
+
     public Map<String, Property> allowedProperties() {
         return ALLOWED_PROPERTIES;
     }
 
     /** Evaluate against the owner's current snapshot. The owner serializes evaluation and commit. */
     public Result evaluate(UiMutationState current, Batch batch) {
+        Objects.requireNonNull(current, "current");
+        Objects.requireNonNull(batch, "batch");
         if (batch.expectedVersion() != current.version()) {
             return new Result(Status.STALE_VERSION, current);
         }

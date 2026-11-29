@@ -124,6 +124,33 @@ class UiMutationRegistryTest {
     }
 
     @Test
+    void reportsUnchangedRatherThanExhaustedAtTheLastVersion() {
+        var last = new UiMutationState(Long.MAX_VALUE, TranscriptPosition.LEFT, ControlSize.STANDARD,
+                PanelVisibility.WHEN_AVAILABLE);
+        var result = registry.evaluate(last, new Batch(Long.MAX_VALUE,
+                List.of(new MoveTranscript(TRANSCRIPT, TranscriptPosition.LEFT))));
+
+        assertEquals(Status.UNCHANGED, result.status());
+        assertSame(last, result.state());
+    }
+
+    @Test
+    void reportsValidationFailuresRatherThanExhaustedAtTheLastVersion() {
+        var last = new UiMutationState(Long.MAX_VALUE, TranscriptPosition.LEFT, ControlSize.STANDARD,
+                PanelVisibility.WHEN_AVAILABLE);
+
+        var unknown = registry.evaluate(last, new Batch(Long.MAX_VALUE,
+                List.of(new ResizeControl("missing", ControlSize.LARGE))));
+        assertEquals(Status.UNKNOWN_COMPONENT, unknown.status());
+        assertSame(last, unknown.state());
+
+        var mismatched = registry.evaluate(last, new Batch(Long.MAX_VALUE,
+                List.of(new SetPanelVisibility(TRANSCRIPT, PanelVisibility.HIDDEN))));
+        assertEquals(Status.PROPERTY_NOT_ALLOWED, mismatched.status());
+        assertSame(last, mismatched.state());
+    }
+
+    @Test
     void rejectsMalformedTypedContracts() {
         assertThrows(IllegalArgumentException.class, () -> new Batch(-1, List.of(moveRight)));
         assertThrows(IllegalArgumentException.class, () -> new Batch(0, List.of()));
