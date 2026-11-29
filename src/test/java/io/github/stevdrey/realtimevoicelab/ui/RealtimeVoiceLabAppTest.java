@@ -18,6 +18,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
@@ -1579,6 +1580,11 @@ class RealtimeVoiceLabAppTest {
         awaitOnFxThread(() -> "Theme preview".equals(themeButton(stage, "#theme-button").getText()),
                 "Theme preview did not render");
         var output = mapper.readTree(socket.writes.getLast()).path("item");
+        finishToolTurn(socket, mapper, id, output);
+    }
+
+    private void finishToolTurn(FakeTransport.Socket socket, ObjectMapper mapper, String id, JsonNode output)
+            throws Exception {
         assertEquals("function_call_output", output.path("type").textValue());
         socket.text(mapper.createObjectNode().put("type", "conversation.item.added")
                 .set("item", output).toString(), true);
@@ -2834,6 +2840,60 @@ class RealtimeVoiceLabAppTest {
 
     private enum LayoutPttEnd {
         SELECT_THEN_RELEASE, RELEASE_THEN_SELECT, ESCAPE, AUDIT_ESCAPE
+    }
+
+    @Test
+    void showsLayoutFailureUntilAToolRetrySucceeds(@TempDir Path directory) throws Exception {
+        var stage = onFxThread(Stage::new);
+        var mapper = new ObjectMapper();
+        try {
+            var socket = connectTextWorkspaceTools(stage, new ThemeProfileStore(directory));
+            var widget = onFxThread(() -> {
+                var scene = stage.getScene();
+                assertFalse(scene.lookup("#layout-error").isVisible());
+                var count = scene.lookup("#widget-turn-count");
+                // Reject the visibility update while allowing the previous layout to render again.
+                count.visibleProperty().bind(new SimpleBooleanProperty(false));
+                return count;
+            });
+            var arguments = mapper.createObjectNode().put("widget", "turn-count").put("action", "add");
+            var turn = startTextToolTurn(stage, socket, mapper, "Show turn count");
+            completeToolCall(socket, mapper, "widget-failure", turn, "setWorkspaceWidget", arguments);
+            awaitOnFxThread(() -> stage.getScene().lookup("#layout-error").isVisible(),
+                    "The failed tool change did not show the layout error");
+            var failedOutput = mapper.readTree(socket.writes.getLast()).path("item");
+            assertEquals(mapper.readTree("{\"ok\":false,\"error\":\"view_failed\"}"),
+                    mapper.readTree(failedOutput.path("output").asText()));
+            onFxThread(() -> {
+                var error = (Label) stage.getScene().lookup("#layout-error");
+                assertEquals("Layout change could not be applied.", error.getText());
+                assertTrue(error.isManaged());
+                assertFalse(widget.isVisible());
+                assertTrue(layoutCommand(stage, "undo-layout").isDisable());
+                widget.visibleProperty().unbind();
+                return null;
+            });
+            finishToolTurn(socket, mapper, "widget-failure", failedOutput);
+
+            turn = startTextToolTurn(stage, socket, mapper, "Show turn count again");
+            completeToolCall(socket, mapper, "widget-retry", turn, "setWorkspaceWidget", arguments);
+            awaitOnFxThread(widget::isVisible, "The tool retry did not add the widget");
+            var retryOutput = mapper.readTree(socket.writes.getLast()).path("item");
+            assertEquals(mapper.readTree("{\"ok\":true,\"changed\":true}"),
+                    mapper.readTree(retryOutput.path("output").asText()));
+            onFxThread(() -> {
+                var error = stage.getScene().lookup("#layout-error");
+                assertFalse(error.isVisible(), "A successful tool retry should clear the layout error");
+                assertFalse(error.isManaged());
+                return null;
+            });
+            finishToolTurn(socket, mapper, "widget-retry", retryOutput);
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
     }
 
     @Test

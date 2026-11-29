@@ -30,6 +30,7 @@ import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.AuditEntry;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.Origin;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationState;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeProfileStore;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -223,17 +224,7 @@ public final class WorkspaceController {
                         ThemeProfileStore themeProfiles, WorkspaceTheme theme) {
         this.themeProfiles = themeProfiles;
         this.theme = theme;
-        layoutHistory = new UiMutationHistory(next -> {
-            try {
-                layout.render(next);
-            } catch (RuntimeException failure) {
-                // Tool-origin changes bypass runLayoutAction, so surface every view failure here.
-                if (Platform.isFxApplicationThread()) {
-                    layoutError.setVisible(true);
-                }
-                throw failure;
-            }
-        });
+        layoutHistory = new UiMutationHistory(this::renderLayout);
         session = new RealtimeSession(transport, this::scheduleRender, microphone, speaker,
                 this::scheduleInspectorRender, Platform::runLater, layoutHistory);
     }
@@ -402,9 +393,7 @@ public final class WorkspaceController {
         }
         try {
             action.run();
-            layoutError.setVisible(false);
         } catch (UiMutationHistory.ViewUpdateException failure) {
-            layoutError.setVisible(true);
             LOG.log(System.Logger.Level.WARNING, "Layout change failed: " + failure.getCause().getClass().getName());
         }
         renderLayoutChoices();
@@ -417,6 +406,21 @@ public final class WorkspaceController {
         var result = layoutHistory.apply(batch, Origin.OPERATOR);
         renderLayoutChoices();
         return result;
+    }
+
+    private void renderLayout(UiMutationState next) {
+        try {
+            layout.render(next);
+        } catch (RuntimeException failure) {
+            if (Platform.isFxApplicationThread()) {
+                layoutError.setVisible(true);
+            }
+            throw failure;
+        }
+        // A rollback renders the committed revision and preserves feedback about the failed change.
+        if (next.version() > layoutHistory.state().version()) {
+            layoutError.setVisible(false);
+        }
     }
 
     private void renderLayoutChoices() {

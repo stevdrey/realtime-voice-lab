@@ -204,6 +204,7 @@ The mouse regression holds Space on the microphone, opens **Layout** with the mo
 java -version
 ./gradlew --offline --no-daemon -q javaToolchains
 ./gradlew --offline --no-daemon test --tests '*UiMutation*Test' --tests '*RealtimeToolCallingTest' \
+  --tests '*RealtimeVoiceLabAppTest.showsLayoutFailureUntilAToolRetrySucceeds' \
   --tests '*RealtimeVoiceLabAppTest.addsAndUndoesWidgetsThroughLayoutAndDisplaysRedactedToolActivity' \
   --tests '*RealtimeVoiceLabAppTest.voiceToolChangesRenderOnFxThreadAndKeepTheWorkspaceUsable' \
   --tests '*RealtimeVoiceLabAppTest.commitsLayoutAsOneFxTransactionAndRestoresTheViewOnFailure' \
@@ -214,8 +215,10 @@ node .agents/scripts/pr-size-preflight.mjs
 node --test .agents/scripts/*.test.mjs
 ```
 
-On Fedora 45 with Temurin 27.0.1.1+4 and JavaFX 27.0.1, the focused run passed 109 tests and the clean build passed 403 tests. All 30 preflight tests passed. The PR size check counted 17 changed files.
+On Fedora 45 with Temurin 27.0.1.1+4 and JavaFX 27.0.1, the focused run passed 111 tests and the clean build passed 405 tests. All 30 preflight tests passed. The PR size check counted 17 changed files.
 
 The registry and history tests exercise duplicate IDs, protected components, atomic rejection, view rollback, bounded undo and audit, and monotonically increasing revisions after undo and reset. Fake transport tests exercise the opt-in tool schema, authorized add and remove operations, redacted rejections, and results that arrive after an operator edit, cancellation, reconnect or deadline. The two-widget regression makes the first view update cross each deadline in turn. It verifies that only the first widget and its audit entry survive and that the session sends no tool output after expiry.
 
 The headless JavaFX journey uses the **Layout** menu at 760 × 520, adds the turn count locally, adds transcription status through a synthetic tool result, checks composer focus, and undoes the widget before the tool output acknowledgment. It also resets the layout and checks the rendered audit. A synthetic voice turn adds a widget on the FX Application Thread and requests an audio follow-up. The push-to-talk case opens **Recent layout activity** during a held recording and verifies that Escape cancels the take. Native window-manager behavior, screen readers, physical audio and live Realtime were outside this verification.
+
+The layout error regression forces a widget render to fail during a synthetic tool turn. It verifies that the error is visible after rollback, the widget stays hidden, and a successful tool retry adds the widget and clears the error. If both rendering and rollback fail, the committed snapshot stays in place and the view may be partially updated.
