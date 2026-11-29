@@ -109,6 +109,14 @@ The RVL-014 focused suite passed 227 cases on Fedora 45 with Temurin 27.0.1.1+4,
 
 Live text, physical audio, provider behavior and billing were unmeasured for RVL-014.
 
+## RVL-015 GPT-Live protocol spike
+
+```sh
+env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline --no-daemon test --tests '*LiveProtocolSpikeTest'
+```
+
+`LiveProtocolSpikeTest` replays synthetic GPT-Live events against in-memory sinks. It covers the startup handshake, rejection of bad PCM, delegation-ID checks, timeline-based transcript assignment, close before and after startup, and cumulative usage. Model behavior, delegation timing, physical playback, network timing and billing remain unverified. See the [GPT-Live protocol spike](GPT-Live-Protocol-Spike.md) for the matched Realtime scenarios.
+
 ## RVL-016 typed theme verification
 
 ```sh

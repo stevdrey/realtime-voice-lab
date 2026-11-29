@@ -90,7 +90,7 @@ class LiveProtocolSpikeTest {
         live.accept(STARTED);
         transcript("fragment-1", "Calculate 40 ", 0, 400);
         transcript("fragment-2", "plus " + delta + ".", 400, 900);
-        live.accept(delegation("responses", "foreign", 950));
+        live.accept(delegation("responses", "foreign", 0)); // Owns no transcript fragments.
         live.accept(delegation("client", "counter", 950));
         live.accept(AUDIO);
         assertEquals(1, playback.size());
@@ -133,6 +133,57 @@ class LiveProtocolSpikeTest {
         assertEquals(List.of("session.start", "session.input_audio.append", "session.commentary.append"), types());
     }
 
+    @Test
+    void assignsTranscriptByTimelineWhenADelegationNoticeArrivesLate() throws Exception {
+        live.accept(STARTED);
+        transcript("request", "Calculate 40 plus 2.", 0, 900);
+        transcript("correction", "Calculate 40 plus 3.", 1000, 1500);
+        live.accept(delegation("client", "first", 950));
+        live.accept(delegation("client", "replacement", 1700));
+
+        assertTrue(live.complete("first"));
+        assertEquals("The result is 42.", lastCommand().path("content").textValue());
+        assertTrue(live.complete("replacement"));
+        assertEquals("The result is 43.", lastCommand().path("content").textValue());
+    }
+
+    @Test
+    void foreignDelegationsConsumeTheirOwnTranscriptSpan() throws Exception {
+        live.accept(STARTED);
+        transcript("backend", "Summarize my notes.", 0, 400);
+        live.accept(delegation("responses", "foreign", 450));
+        transcript("request", "Calculate 40 plus 2.", 500, 900);
+        live.accept(delegation("client", "counter", 950));
+
+        assertTrue(live.complete("counter"));
+        assertEquals("The result is 42.", lastCommand().path("content").textValue());
+    }
+
+    @Test
+    void closingBeforeStartupNeverAdmitsAudio() throws Exception {
+        live.close();
+        live.close();
+        live.accept(STARTED);
+        assertFalse(live.sendAudio(PCM));
+        live.accept(AUDIO);
+        assertTrue(playback.isEmpty());
+        assertEquals(List.of("session.start", "session.close"), types());
+
+        live.accept(CLOSED);
+        assertEquals(OptionalLong.of(6), live.finalUsage);
+    }
+
+    @Test
+    void aStartupErrorEndsTheReplay() throws Exception {
+        live.accept("""
+                {"type":"error","event_id":"error-1","error":{"type":"invalid_request_error"}}
+                """);
+        live.accept(STARTED);
+        assertFalse(live.sendAudio(PCM));
+        live.close();
+        assertEquals(List.of("session.start"), types());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void tracksCumulativeUsageAndOnlyConfirmsFinalUsageOnTerminalEvent(boolean finalized) throws Exception {
@@ -141,6 +192,7 @@ class LiveProtocolSpikeTest {
         live.accept(usage(2));
         live.accept(usage(5));
         live.accept(usage(5));
+        live.accept(usage(2)); // An out-of-order lower snapshot cannot reduce cumulative usage.
         assertEquals(OptionalLong.of(5), live.latestUsage);
         live.close();
         live.close();
@@ -208,7 +260,9 @@ class LiveProtocolSpikeTest {
         private final LocalTools tools = new LocalTools();
         private final Consumer<String> send;
         private final Consumer<byte[]> play;
-        private final StringBuilder transcript = new StringBuilder();
+        private record Fragment(long endMs, String text) { }
+
+        private final ArrayList<Fragment> transcript = new ArrayList<>();
         private final HashSet<String> seen = new HashSet<>();
         private final HashMap<String, String> pending = new HashMap<>();
         private State state = State.STARTING;
@@ -247,23 +301,29 @@ class LiveProtocolSpikeTest {
             }
             var event = json.readTree(message);
             var type = event.path("type").asText();
-            if (state == State.STARTING) {
+            if (state == State.STARTING && !"session.closed".equals(type)) {
                 if ("session.started".equals(type)) {
                     state = State.ACTIVE;
+                } else if ("error".equals(type)) {
+                    end();
                 }
                 return;
             }
             if ("session.closed".equals(type)) {
-                finalUsage = usageSeconds(event);
+                // A terminal total below an earlier cumulative snapshot cannot confirm the final usage.
+                finalUsage = usageSeconds(event).stream()
+                        .filter(seconds -> latestUsage.isEmpty() || seconds >= latestUsage.getAsLong())
+                        .findFirst();
                 finalUsage.ifPresent(seconds -> latestUsage = OptionalLong.of(seconds));
                 end();
             } else if ("session.usage.updated".equals(type)) {
-                usageSeconds(event).ifPresent(seconds -> latestUsage = OptionalLong.of(seconds));
+                usageSeconds(event).ifPresent(this::recordUsage);
             } else if (state == State.ACTIVE) {
                 switch (type) {
                     case "session.output_audio.delta" -> play.accept(pcm(event));
-                    case "session.input_transcript.delta" -> transcript.append(event.path("delta").asText(""));
-                    case "session.delegation.created" -> rememberDelegation(event.path("delegation"));
+                    case "session.input_transcript.delta" -> transcript.add(new Fragment(
+                            event.path("end_ms").asLong(), event.path("delta").asText("")));
+                    case "session.delegation.created" -> rememberDelegation(event);
                     default -> { } // Other events have no effect in these replays.
                 }
             }
@@ -283,11 +343,31 @@ class LiveProtocolSpikeTest {
                     ? OptionalLong.of(seconds.longValue()) : OptionalLong.empty();
         }
 
-        private void rememberDelegation(JsonNode delegation) {
+        private void recordUsage(long seconds) {
+            if (latestUsage.isEmpty() || seconds >= latestUsage.getAsLong()) {
+                latestUsage = OptionalLong.of(seconds);
+            }
+        }
+
+        private void rememberDelegation(JsonNode event) {
+            var delegation = event.path("delegation");
             var id = delegation.path("id").textValue();
-            if ("client".equals(delegation.path("target").textValue()) && id != null && !id.isBlank() && seen.add(id)) {
-                pending.put(id, transcript.toString());
-                transcript.setLength(0);
+            boolean client = "client".equals(delegation.path("target").textValue());
+            if (client && (id == null || id.isBlank() || !seen.add(id))) {
+                return; // Invalid or replayed client notices own no transcript.
+            }
+            // Fragments that ended by the notice's offset belong to it; foreign delegations discard their span.
+            long offset = event.path("offset_ms").asLong();
+            var context = new StringBuilder();
+            for (var fragments = transcript.iterator(); fragments.hasNext(); ) {
+                var fragment = fragments.next();
+                if (fragment.endMs() <= offset) {
+                    context.append(fragment.text());
+                    fragments.remove();
+                }
+            }
+            if (client) {
+                pending.put(id, context.toString());
             }
         }
 
@@ -321,7 +401,7 @@ class LiveProtocolSpikeTest {
         }
 
         private void close() {
-            if (state == State.ACTIVE) {
+            if (state == State.STARTING || state == State.ACTIVE) {
                 state = State.CLOSING;
                 pending.clear();
                 send.accept(command("session.close").toString());
@@ -336,7 +416,7 @@ class LiveProtocolSpikeTest {
             state = State.ENDED;
             pending.clear();
             seen.clear();
-            transcript.setLength(0);
+            transcript.clear();
         }
     }
 }
