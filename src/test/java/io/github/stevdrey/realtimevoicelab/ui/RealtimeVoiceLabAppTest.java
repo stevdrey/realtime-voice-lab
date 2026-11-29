@@ -4,6 +4,7 @@ import java.net.http.WebSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.EnumMap;
 import java.util.List;
@@ -25,6 +26,7 @@ import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
 import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
 import io.github.stevdrey.realtimevoicelab.realtime.FakeTransport;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession;
+import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.SettingsView;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
@@ -1137,6 +1139,36 @@ class RealtimeVoiceLabAppTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    void keepsTheSelectedRoleWhenThePresetPromptIsEdited() throws Exception {
+        onFxThread(() -> {
+            var saved = new ArrayList<SessionSettings>();
+            var dialog = new Stage();
+            try {
+                var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
+                loader.setController(new SessionSettingsController(dialog,
+                        new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add));
+                dialog.setScene(new Scene(loader.load()));
+
+                var preset = this.<Preset>combo(dialog, "#settings-preset");
+                preset.setValue(Preset.ENGLISH_COACH);
+                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
+                instructions.setText(Preset.FREE_CONVERSATION.instructions());
+                assertNull(preset.getValue());
+                assertEquals("English Coach", ((Label) dialog.getScene().lookup("#settings-role")).getText());
+                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+
+                var selection = saved.getFirst();
+                assertEquals(Preset.ENGLISH_COACH.role(), selection.role());
+                assertEquals(Preset.FREE_CONVERSATION.instructions(), selection.instructions());
+                assertEquals(ToolPreset.DEMO_COUNTER, selection.toolPreset());
+            } finally {
+                dialog.close();
+            }
+            return null;
+        });
     }
 
     @Test

@@ -11,8 +11,10 @@ import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.Failure;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.State;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TurnState;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
 
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RestrictedInterviewerTest {
@@ -70,6 +73,40 @@ class RestrictedInterviewerTest {
         assertFalse(session.workspace().microphone().canStart());
         assertFalse(session.configure(SessionSettings.DEFAULT.withModel(Model.STANDARD), State.READY));
         assertEquals(1, socket.writes.size());
+    }
+
+    @Test
+    void keepsRolePolicyAndLocalStateSeparateAcrossConnectionsEvenWithTheSamePrompt() throws Exception {
+        var interview = connectInterview();
+        assertTrue(session.sendText("Synthetic practice sentence."));
+        assertTrue(session.sendText("Another synthetic sentence."));
+        assertEquals(1, interview.writes.size());
+        assertEquals(1, session.workspace().turns().size());
+        assertEquals(TurnState.BLOCKED, session.workspace().turns().getFirst().state());
+        session.disconnect();
+        interview.peerClose(WebSocket.NORMAL_CLOSURE, "");
+
+        var coach = new SessionSettings(Model.MINI, Voice.MARIN, Mode.TEXT, INTERVIEW.instructions(),
+                TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER, RoleDefinition.ENGLISH_COACH);
+        assertThrows(IllegalArgumentException.class, () -> new SessionSettings(Model.MINI, Voice.MARIN, Mode.TEXT,
+                coach.instructions(), TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER, RoleDefinition.RESTRICTED_INTERVIEWER));
+        assertTrue(session.configure(coach, State.DISCONNECTED));
+        session.connectSelected(TranscriptionModel.OFF);
+        var practice = openSocket();
+        practice.updated(coach, null);
+
+        assertTrue(session.workspace().turns().isEmpty());
+        assertTrue(session.sendText("Synthetic practice sentence."));
+        assertEquals("conversation.item.create", json.readTree(practice.writes.getLast()).path("type").textValue());
+        assertEquals(2, practice.writes.size());
+        session.disconnect();
+        practice.peerClose(WebSocket.NORMAL_CLOSURE, "");
+
+        var nextInterview = connectInterview();
+        assertTrue(session.workspace().turns().isEmpty());
+        assertTrue(session.sendText("Synthetic practice sentence."));
+        assertEquals(1, nextInterview.writes.size());
+        assertEquals(TurnState.BLOCKED, session.workspace().turns().getFirst().state());
     }
 
     @ParameterizedTest

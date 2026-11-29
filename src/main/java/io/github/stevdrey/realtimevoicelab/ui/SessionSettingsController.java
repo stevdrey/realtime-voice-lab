@@ -3,6 +3,7 @@ package io.github.stevdrey.realtimevoicelab.ui;
 import java.util.function.Predicate;
 
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.SettingsView;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
@@ -23,6 +24,7 @@ public final class SessionSettingsController {
     private final SettingsView settings;
     private final boolean connected;
     private final Predicate<SessionSettings> apply;
+    private RoleDefinition selectedRole;
     private Mode unrestrictedMode;
     private ToolPreset unrestrictedTools;
 
@@ -32,6 +34,7 @@ public final class SessionSettingsController {
     @FXML private ComboBox<TurnDetection> turnDetection;
     @FXML private ComboBox<Preset> preset;
     @FXML private ComboBox<ToolPreset> toolPreset;
+    @FXML private Label role;
     @FXML private TextArea instructions;
     @FXML private Label reconnectHelp;
     @FXML private Label error;
@@ -47,6 +50,7 @@ public final class SessionSettingsController {
     @FXML
     private void initialize() {
         var current = settings.values();
+        selectRole(current.role());
         model.getItems().setAll(Model.values());
         model.setValue(current.model());
         model.setDisable(connected);
@@ -72,10 +76,7 @@ public final class SessionSettingsController {
         instructions.setText(current.instructions());
         instructions.setTextFormatter(TextInputLimit.formatter(SessionSettings.MAX_INSTRUCTION_CHARS));
         for (var option : preset.getItems()) {
-            if (option == Preset.RESTRICTED_INTERVIEWER && !current.restrictedInterviewer()) {
-                continue;
-            }
-            if (option.instructions().equals(current.instructions())) {
+            if (option.role() == selectedRole && option.instructions().equals(current.instructions())) {
                 preset.setValue(option);
                 break;
             }
@@ -98,6 +99,7 @@ public final class SessionSettingsController {
                 toolPreset.getItems().remove(ToolPreset.NONE);
             }
             if (selected != null) {
+                selectRole(selected.role());
                 instructions.setText(selected.instructions());
             }
         });
@@ -124,12 +126,17 @@ public final class SessionSettingsController {
         error.managedProperty().bind(error.visibleProperty());
     }
 
+    private void selectRole(RoleDefinition selected) {
+        selectedRole = selected;
+        role.setText(selected.toString());
+    }
+
     @FXML
     private void apply() {
         var requested = preset.getValue() == Preset.RESTRICTED_INTERVIEWER
                 ? SessionSettings.restrictedInterviewer(model.getValue(), voice.getValue())
                 : new SessionSettings(model.getValue(), voice.getValue(), mode.getValue(),
-                        instructions.getText(), turnDetection.getValue(), toolPreset.getValue());
+                        instructions.getText(), turnDetection.getValue(), toolPreset.getValue(), selectedRole);
         if (apply.test(requested)) {
             dialog.close();
         } else {

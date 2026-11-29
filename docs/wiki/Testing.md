@@ -230,3 +230,9 @@ The registry and history tests exercise duplicate IDs, protected components, ato
 The headless JavaFX journey uses the **Layout** menu at 760 × 520, adds the turn count locally, adds transcription status through a synthetic tool result, checks composer focus, and undoes the widget before the tool output acknowledgment. It also resets the layout and checks the rendered audit. A synthetic voice turn adds a widget on the FX Application Thread and requests an audio follow-up. The push-to-talk case opens **Recent layout activity** during a held recording and verifies that Escape cancels the take. Native window-manager behavior, screen readers, physical audio and live Realtime were outside this verification.
 
 The layout error regression forces a widget render to fail during a synthetic tool turn. It verifies that the error is visible after rollback, the widget stays hidden, and a successful tool retry adds the widget and clears the error. If both rendering and rollback fail, the committed snapshot stays in place and the view may be partially updated.
+
+## RVL-022 role activation verification
+
+Run `./gradlew --offline test --tests '*RealtimeSettingsTest' --tests '*RealtimeToolCallingTest'` to check provider-equivalent settings, role capabilities and stale workspace work across reconnects. The English Coach matrix uses fake transport and audio devices for text and audio with both available tool presets.
+
+[RVL-023](https://github.com/stevdrey/realtime-voice-lab/issues/56) owns the same-connection stale-activation test. Once the supported switching flow can replace an activation with workspace work queued, replace it and drain the old callback. Assert that it leaves the counter, theme, layout and audit history intact and sends no WebSocket output. Retain the current idle guard until that switching flow is implemented.

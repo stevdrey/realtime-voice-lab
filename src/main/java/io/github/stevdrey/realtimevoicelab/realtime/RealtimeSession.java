@@ -28,9 +28,9 @@ import java.util.function.LongSupplier;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
 import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.WorkspaceCapability;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
-import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.Origin;
@@ -160,7 +160,6 @@ public final class RealtimeSession implements AutoCloseable {
     private ConversationTurn previewTurn;
     private final ArrayDeque<ConversationTurn> history = new ArrayDeque<>();
     private long turnNumber;
-    private ConversationTurn localRedirect;
     private Attempt active;
     private UsageView closedUsage;
     private Duration closedElapsed;
@@ -383,15 +382,16 @@ public final class RealtimeSession implements AutoCloseable {
                 || input == null || input.isBlank() || input.length() > MAX_INPUT_CHARS || !withinSessionTime(attempt)) {
             return false;
         }
-        if (settings.restrictedInterviewer()) {
+        if (attempt.role.definition().restrictedInterviewer()) {
             input = input.strip();
             if (!isInterviewInput(input)) {
                 // Consecutive redirects share one row so they cannot evict interview turns.
-                if (localRedirect == null || history.peekLast() != localRedirect) {
-                    localRedirect = new ConversationTurn(++turnNumber, "Message withheld");
-                    localRedirect.replaceReplyWithLocalMessage(INTERVIEW_REDIRECT);
-                    localRedirect.finish(TurnState.BLOCKED);
-                    appendHistory(localRedirect);
+                if (history.isEmpty() || history.peekLast() != attempt.role.lastRedirect) {
+                    var redirect = new ConversationTurn(++turnNumber, "Message withheld");
+                    redirect.replaceReplyWithLocalMessage(INTERVIEW_REDIRECT);
+                    redirect.finish(TurnState.BLOCKED);
+                    attempt.role.lastRedirect = redirect;
+                    appendHistory(redirect);
                 }
                 statusChanged.run();
                 return true;
@@ -900,7 +900,14 @@ public final class RealtimeSession implements AutoCloseable {
         if (!compatibleInput(requested, attempt.transcriptionModel)) {
             return false;
         }
-        if (!requested.equals(settings)) {
+        if (requested.sameProviderSettings(settings)) {
+            // Apply local settings without sending a redundant session.update.
+            if (!requested.equals(settings)) {
+                replaceRole(attempt, requested);
+                settings = requested;
+                statusChanged.run();
+            }
+        } else {
             sendConfiguration(attempt, requested);
         }
         return true;
@@ -926,6 +933,7 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void beginClose(Attempt attempt, Failure limit) {
+        attempt.role.cancel();
         if (attempt.settingUpdate != null && !attempt.settingUpdate.written) {
             finish(attempt, limit, true);
             return;
@@ -1102,6 +1110,7 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void finish(Attempt attempt, Failure failure, boolean abort) {
+        attempt.role.cancel();
         discardPreview();
         closedElapsed = elapsedTime();
         attempt.usage.close();
@@ -1275,7 +1284,7 @@ public final class RealtimeSession implements AutoCloseable {
             }
             case "response.function_call_arguments.delta", "response.function_call_arguments.done" -> {
                 if (status.state() == State.READY) {
-                    if (settings.restrictedInterviewer()) {
+                    if (attempt.role.definition().restrictedInterviewer()) {
                         closeOnRestrictedToolSignal(attempt);
                     } else if ("response.function_call_arguments.done".equals(event.type())) {
                         var signal = protocol.textEvent(message);
@@ -1292,7 +1301,7 @@ public final class RealtimeSession implements AutoCloseable {
                 }
             }
             case "response.output_item.added", "response.output_item.done" -> {
-                if (status.state() == State.READY && settings.restrictedInterviewer()
+                if (status.state() == State.READY && attempt.role.definition().restrictedInterviewer()
                         && "function_call".equals(protocol.textEvent(message).path("item").path("type").textValue())) {
                     closeOnRestrictedToolSignal(attempt);
                 }
@@ -1818,7 +1827,7 @@ public final class RealtimeSession implements AutoCloseable {
         boolean completed = "completed".equals(outcome);
         var limit = responseLimit(attempt, response, outcome);
         boolean matchesTurn = turn != null && (id.equals(turn.responseId) || matchesRequest);
-        if (settings.restrictedInterviewer()) {
+        if (attempt.role.definition().restrictedInterviewer()) {
             var blocked = restrictedToolFailure(attempt, id, response.path("output"));
             if (blocked != null) {
                 if (matchesTurn) {
@@ -1955,20 +1964,22 @@ public final class RealtimeSession implements AutoCloseable {
         if (active != attempt) {
             return true;
         }
-        if (settings.toolPreset() == ToolPreset.TOY_WORKSPACE) {
+        var role = attempt.role;
+        if (role.workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE) {
             // The desktop dispatches one bounded batch to the FX thread. Cancellation can win while it is queued.
-            dispatchWorkspaceTools.accept(() -> executeTools(attempt, turn, exchange, calls));
+            dispatchWorkspaceTools.accept(() -> executeTools(attempt, role, turn, exchange, calls));
             // Render the reconciled first response while the batch waits for its thread.
             statusChanged.run();
         } else {
-            executeTools(attempt, turn, exchange, calls);
+            executeTools(attempt, role, turn, exchange, calls);
         }
         return true;
     }
 
-    private synchronized void executeTools(Attempt attempt, ConversationTurn turn, ToolExchange exchange,
-                                           List<JsonNode> calls) {
-        if (active != attempt || status.state() != State.READY || attempt.turn != turn
+    private synchronized void executeTools(Attempt attempt, RoleSession role, ConversationTurn turn,
+                                           ToolExchange exchange, List<JsonNode> calls) {
+        if (active != attempt || attempt.role != role || role.cancelled()
+                || status.state() != State.READY || attempt.turn != turn
                 || turn.toolExchange != exchange || turn.state == TurnState.CANCELLING || !withinSessionTime(attempt)) {
             return;
         }
@@ -1976,7 +1987,7 @@ public final class RealtimeSession implements AutoCloseable {
             return;
         }
         var results = new ArrayList<LocalTools.Result>();
-        var preset = settings.toolPreset();
+        var preset = role.toolPreset();
         var workspace = toyWorkspace;
         var nextAppearance = appearance;
         long nextAppearanceRevision = appearanceRevision;
@@ -1994,7 +2005,7 @@ public final class RealtimeSession implements AutoCloseable {
             nextAppearance = result.appearance();
             results.add(result);
         }
-        if (preset == ToolPreset.TOY_WORKSPACE) {
+        if (role.workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE) {
             // A deadline callback can be waiting for this monitor while the batch is evaluated.
             if (!withinWorkspaceToolDeadlines(attempt, exchange)) {
                 return;
@@ -2004,7 +2015,7 @@ public final class RealtimeSession implements AutoCloseable {
             appearanceRevision = nextAppearanceRevision;
             previewTurn = nextPreviewTurn;
         }
-        completeToolExecution(attempt, turn, exchange, calls, results);
+        completeToolExecution(attempt, role, turn, exchange, calls, results);
     }
 
     private boolean withinWorkspaceToolDeadlines(Attempt attempt, ToolExchange exchange) {
@@ -2012,15 +2023,15 @@ public final class RealtimeSession implements AutoCloseable {
         return withinSessionTime(attempt, observedAt) && withinToolOutputTime(attempt, exchange, observedAt);
     }
 
-    private void completeToolExecution(Attempt attempt, ConversationTurn turn, ToolExchange exchange,
-                                       List<JsonNode> calls, List<LocalTools.Result> results) {
+    private void completeToolExecution(Attempt attempt, RoleSession role, ConversationTurn turn,
+                                       ToolExchange exchange, List<JsonNode> calls, List<LocalTools.Result> results) {
         var outputs = new ArrayList<ToolExchange.Output>();
         long layoutRevision = turn.layoutRevision;
         for (int index = 0; index < results.size(); index++) {
             var call = calls.get(index);
             var result = results.get(index);
             var output = result.output();
-            boolean widgetCall = localTools.isWidgetCall(settings.toolPreset(), call);
+            boolean widgetCall = localTools.isWidgetCall(role.toolPreset(), call);
             // Each widget has its own FX transaction. The previous render may have used the remaining time.
             if (widgetCall && !withinWorkspaceToolDeadlines(attempt, exchange)) {
                 return;
@@ -2239,7 +2250,7 @@ public final class RealtimeSession implements AutoCloseable {
                 turn.firstAudioReceived = false;
                 attempt.usage.requestSent(turn.responseRequestKey());
                 statusChanged.run();
-                writeTurnEvent(attempt, protocol.createResponse(turn, settings.toolPreset()));
+                writeTurnEvent(attempt, protocol.createResponse(turn, attempt.role.toolPreset()));
             }
         } else if (turn.responseId != null && turn.state == TurnState.CANCELLING && !turn.cancelSent) {
             turn.cancelSent = true;
@@ -2377,6 +2388,7 @@ public final class RealtimeSession implements AutoCloseable {
             return;
         }
         attempt.settingUpdate = null;
+        replaceRole(attempt, update.requested);
         settings = update.requested;
         attempt.inputConfigured = settings.mode() == Mode.AUDIO && update.acknowledged.pcmInput()
                 && update.acknowledged.turnDetection() == settings.effectiveTurnDetection();
@@ -2386,6 +2398,13 @@ public final class RealtimeSession implements AutoCloseable {
             publish(State.READY, null);
         } else {
             statusChanged.run();
+        }
+    }
+
+    private void replaceRole(Attempt attempt, SessionSettings requested) {
+        if (attempt.role.definition() != requested.role()) {
+            attempt.role.cancel();
+            attempt.role = new RoleSession(requested);
         }
     }
 
@@ -2473,6 +2492,7 @@ public final class RealtimeSession implements AutoCloseable {
     private final class Attempt implements WebSocket.Listener {
         private final long startedAt = nanoTime.getAsLong();
         private final TranscriptionModel transcriptionModel;
+        private RoleSession role = new RoleSession(settings);
         private CompletableFuture<WebSocket> opening;
         private CompletableFuture<Void> phaseDeadline;
         private CompletableFuture<Void> sessionDeadline;

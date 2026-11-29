@@ -12,7 +12,10 @@ import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.State;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.WorkspaceCapability;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Preset;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,7 +33,8 @@ class RealtimeSettingsTest {
     void appliesSelectedModelVoiceModeAndEditedPresetOnConnect() throws Exception {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var requested = new SessionSettings(Model.STANDARD, Voice.CEDAR, Mode.TEXT,
-                    Preset.ENGLISH_COACH.instructions() + "\nUse the example \"hello\".");
+                    Preset.ENGLISH_COACH.instructions() + "\nUse the example \"hello\".",
+                    TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER, Preset.ENGLISH_COACH.role());
             assertTrue(session.configure(requested, State.DISCONNECTED));
             var socket = open(session);
             assertEquals(Model.STANDARD.id(), socket.model);
@@ -38,6 +42,8 @@ class RealtimeSettingsTest {
             assertEquals("cedar", update.at("/session/audio/output/voice").textValue());
             assertEquals("text", update.at("/session/output_modalities/0").textValue());
             assertEquals(requested.instructions(), update.at("/session/instructions").textValue());
+            assertEquals("calculate_workspace_counter", update.at("/session/tools/0/name").textValue());
+            assertEquals("auto", update.at("/session/tool_choice").textValue());
             assertTrue(update.at("/session/model").isMissingNode());
             assertEquals(State.CONNECTING, session.status().state());
             assertFalse(session.workspace().canSend());
@@ -45,6 +51,8 @@ class RealtimeSettingsTest {
             socket.textWrite.complete(socket);
             socket.updated(requested, null);
             assertEquals(State.READY, session.status().state());
+            assertEquals("english-coach", session.workspace().settings().values().role().id());
+            assertEquals(WorkspaceCapability.NONE, requested.workspaceCapability());
             assertFalse(session.workspace().microphone().canStart());
             assertFalse(session.startAudio());
             assertTrue(session.sendText("Synthetic text."));
@@ -55,7 +63,9 @@ class RealtimeSettingsTest {
     void serializesLiveUpdatesAndKeepsThePreviousSettingsUntilTheWriteAndAckComplete() throws Exception {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var socket = ready(session);
-            var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT, "");
+            var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT,
+                    Preset.ENGLISH_COACH.instructions(), TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER,
+                    Preset.ENGLISH_COACH.role());
             socket.text("""
                     {"type":"response.output_audio.done","response_id":"cancelled-before-audio","item_id":"item",
                      "output_index":0,"content_index":0}
@@ -75,12 +85,83 @@ class RealtimeSettingsTest {
                     """, true);
             socket.updated(requested, null);
             assertEquals(DEFAULT, session.workspace().settings().values());
+            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
             assertTrue(session.workspace().settings().applying());
             write.complete(socket);
             assertEquals(requested, session.workspace().settings().values());
+            assertEquals(RoleDefinition.ENGLISH_COACH, session.workspace().settings().values().role());
             assertFalse(session.workspace().settings().applying());
             assertTrue(session.workspace().canSend());
             assertFalse(session.workspace().microphone().canStart());
+        }
+    }
+
+    @Test
+    void appliesARoleOnlyChangeLocallyWhileIdle() throws Exception {
+        try (var session = new RealtimeSession(transport, () -> {})) {
+            var socket = ready(session);
+            int writes = socket.writes.size();
+            var coach = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), DEFAULT.mode(), DEFAULT.instructions(),
+                    DEFAULT.turnDetection(), DEFAULT.toolPreset(), RoleDefinition.ENGLISH_COACH);
+
+            assertTrue(session.configure(coach, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertFalse(session.workspace().settings().applying());
+            assertEquals("english-coach", session.workspace().settings().values().role().id());
+            assertTrue(session.workspace().canSend());
+
+            assertTrue(session.configure(DEFAULT, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
+            assertTrue(session.workspace().canSend());
+        }
+    }
+
+    @Test
+    void storesTextModeVadPreferenceAndRoleWithoutAnUpdateAndAcknowledgesEffectiveAudioChanges() throws Exception {
+        try (var session = new RealtimeSession(transport, () -> {})) {
+            var freeText = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), Mode.TEXT, DEFAULT.instructions(),
+                    TurnDetection.MANUAL, DEFAULT.toolPreset(), RoleDefinition.FREE_CONVERSATION);
+            assertTrue(session.configure(freeText, State.DISCONNECTED));
+            var socket = open(session);
+            socket.textWrite.complete(socket);
+            socket.updated(freeText, null);
+            assertEquals(State.READY, session.status().state());
+            int writes = socket.writes.size();
+
+            var coachText = new SessionSettings(freeText.model(), freeText.voice(), Mode.TEXT, freeText.instructions(),
+                    TurnDetection.SERVER_VAD, freeText.toolPreset(), RoleDefinition.ENGLISH_COACH);
+            assertTrue(session.configure(coachText, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertEquals(coachText, session.workspace().settings().values());
+            assertFalse(session.workspace().settings().applying());
+            assertTrue(session.workspace().canSend());
+
+            var coachAudio = new SessionSettings(coachText.model(), coachText.voice(), Mode.AUDIO,
+                    coachText.instructions(), coachText.turnDetection(), coachText.toolPreset(), coachText.role());
+            assertTrue(session.configure(coachAudio, State.READY));
+            assertEquals(writes + 1, socket.writes.size());
+            var update = json.readTree(socket.writes.getLast());
+            assertEquals("server_vad", update.at("/session/audio/input/turn_detection/type").textValue());
+            assertTrue(session.workspace().settings().applying());
+            assertEquals(coachText, session.workspace().settings().values());
+            socket.updated(coachAudio, null);
+            assertEquals(coachAudio, session.workspace().settings().values());
+            assertTrue(session.workspace().microphone().canStart());
+
+            var semanticVad = new SessionSettings(coachAudio.model(), coachAudio.voice(), Mode.AUDIO,
+                    coachAudio.instructions(), TurnDetection.SEMANTIC_VAD, coachAudio.toolPreset(), coachAudio.role());
+            assertTrue(session.configure(semanticVad, State.READY));
+            assertEquals(writes + 2, socket.writes.size());
+            update = json.readTree(socket.writes.getLast());
+            assertEquals("semantic_vad", update.at("/session/audio/input/turn_detection/type").textValue());
+            assertTrue(session.workspace().settings().applying());
+            assertFalse(session.workspace().canSend());
+            assertEquals(coachAudio, session.workspace().settings().values());
+            socket.updated(semanticVad, null);
+            assertEquals(semanticVad, session.workspace().settings().values());
+            assertFalse(session.workspace().settings().applying());
+            assertTrue(session.workspace().canSend());
         }
     }
 
@@ -136,7 +217,9 @@ class RealtimeSettingsTest {
     void disconnectsDuringASettingsWriteAndIgnoresTheOldSocketsConfirmation() {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var socket = ready(session);
-            var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT, "");
+            var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT,
+                    Preset.ENGLISH_COACH.instructions(), TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER,
+                    Preset.ENGLISH_COACH.role());
             var write = new CompletableFuture<WebSocket>();
             socket.nextTurnWrite = write;
             assertTrue(session.configure(requested, State.READY));
