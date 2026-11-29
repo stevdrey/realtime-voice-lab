@@ -115,7 +115,7 @@ Live text, physical audio, provider behavior and billing were unmeasured for RVL
 env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline --no-daemon test --tests '*LiveProtocolSpikeTest'
 ```
 
-`LiveProtocolSpikeTest` replays synthetic GPT-Live events against in-memory sinks. It covers the startup handshake, rejection of bad PCM, delegation-ID checks, timeline-based transcript assignment, close before and after startup, and cumulative usage. Model behavior, delegation timing, physical playback, network timing and billing remain unverified. See the [GPT-Live protocol spike](GPT-Live-Protocol-Spike.md) for the matched Realtime scenarios.
+`LiveProtocolSpikeTest` replays synthetic GPT-Live events against in-memory sinks. It covers the startup handshake, rejection of bad PCM, repeated delegation IDs, timeline-based transcript assignment, close after startup, and cumulative usage. The startup cancellation case tests a synthetic application policy. Provider handling of `session.close` before `session.started`, model behavior, delegation timing, physical playback, network timing and billing remain unverified. See the [GPT-Live protocol spike](GPT-Live-Protocol-Spike.md) for the matched Realtime scenarios.
 
 ## RVL-016 typed theme verification
 

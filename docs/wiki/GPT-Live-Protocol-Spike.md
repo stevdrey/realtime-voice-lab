@@ -23,8 +23,8 @@ The JUnit replay encodes Live client commands and feeds synthetic server JSON in
 | --- | --- | --- |
 | Speak a short request and play the reply in order. | `RealtimeAudioOutputTest` requests a reply after commit and sends ordered PCM to a fake speaker. | Waits for `session.started`, interleaves input appends and ordered output audio, and rejects bad PCM without passing it to the playback sink. |
 | Correct a request while the assistant is speaking. | `RealtimeBargeInTest` verifies cancellation, playback flush and truncation acknowledgment before the next response. | While audio is flowing, the application discards the superseded delegation and returns the replacement result under its own ID. The replay explicitly supplies the cancellation decision. It assigns transcript fragments to a delegation by `end_ms <= offset_ms`, so a late notice still gets its own request. |
-| Ask the demo counter to calculate 40 plus 2, then try a change of 11. | `RealtimeToolCallingTest` exercises the local counter and rejects invalid function arguments. | Resolves the scripted transcript, uses the same read-only validator, returns 42 or a fixed refusal, and drops foreign or replayed delegation IDs. A delegation notice alone cannot supply arguments. |
-| Disconnect normally or lose the connection. | `RealtimeSafetyTest` covers close deadlines. `RealtimeUsageTest` covers usage on a closing session and missing terminal usage. | Stops admitting audio and local results on close. Checks that 2 and 5 seconds are successive snapshots, ignores a lower out-of-order snapshot, and that only a terminal event confirms the final 6 seconds. |
+| Ask the demo counter to calculate 40 plus 2, then try a change of 11. | `RealtimeToolCallingTest` exercises the local counter and rejects invalid function arguments. | Resolves the scripted transcript, uses the same read-only validator, and returns 42 or a fixed refusal. A repeated delegation ID leaves the next request's transcript intact. A delegation notice alone cannot supply arguments. |
+| Disconnect normally or lose the connection. | `RealtimeSafetyTest` covers close deadlines. `RealtimeUsageTest` covers usage on a closing session and missing terminal usage. | Stops admitting audio and local results on close. Keeps the latest 5-second snapshot when the terminal total is 3 seconds and leaves final usage unconfirmed. A valid terminal event confirms the final total. |
 
 ```sh
 env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline --no-daemon test \
@@ -33,7 +33,9 @@ env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline --no-dae
   --tests '*RealtimeUsageTest' --tests '*RealtimeSafetyTest'
 ```
 
-The Live fixtures exercise protocol handling and a deterministic script matcher. Model detection of corrections, delegation timing, speech intelligibility, physical playback, network timing and billing remain unverified.
+The Live fixtures exercise protocol handling and a deterministic script matcher. Closing before `session.started` is a synthetic application policy for cancelling startup and keeping audio disabled. Provider handling of an early `session.close` remains unverified. The documented primary WebSocket flow waits for `session.started` before sending other commands. [Live WebSocket startup](https://developers.openai.com/api/reference/resources/live/primary-websocket#session-start)
+
+Model detection of corrections, delegation timing, speech intelligibility, physical playback, network timing and billing remain unverified.
 
 ## Latency and cost
 

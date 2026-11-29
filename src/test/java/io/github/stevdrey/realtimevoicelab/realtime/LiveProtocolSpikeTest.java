@@ -31,10 +31,10 @@ class LiveProtocolSpikeTest {
             {"type":"session.started","event_id":"started-1","client_event_id":"client-1",
              "session":%s}
             """.formatted(SESSION_SNAPSHOT);
-    private static final String CLOSED = """
+    private static final String CLOSED_EVENT = """
             {"type":"session.closed","event_id":"closed-1","reason":"close_requested",
-             "client_event_id":"client-2","session":%s,"usage":{"seconds":6}}
-            """.formatted(SESSION_SNAPSHOT);
+             "client_event_id":"client-2","session":%s,"usage":{"seconds":%d}}
+            """;
     private static final String AUDIO = """
             {"type":"session.output_audio.delta","delta":"AQACAA=="}
             """;
@@ -160,7 +160,25 @@ class LiveProtocolSpikeTest {
     }
 
     @Test
-    void closingBeforeStartupNeverAdmitsAudio() throws Exception {
+    void aRepeatedResponsesDelegationCannotConsumeTheNextRequestsTranscript() throws Exception {
+        live.accept(STARTED);
+        transcript("backend", "Summarize my notes.", 0, 400);
+        live.accept(delegation("responses", "foreign", 450));
+        transcript("first-fragment", "Calculate 40 ", 500, 650);
+        var repeated = (ObjectNode) json.readTree(delegation("responses", "foreign", 700));
+        repeated.put("event_id", "event-repeated-foreign");
+        live.accept(repeated.toString());
+        transcript("second-fragment", "plus 2.", 700, 900);
+        live.accept(delegation("client", "counter", 950));
+
+        assertFalse(live.complete("foreign"));
+        assertTrue(live.complete("counter"));
+        assertEquals("The result is 42.", lastCommand().path("content").textValue());
+    }
+
+    @Test
+    void syntheticStartupCancellationKeepsAudioDisabledAfterALateStartedEvent() throws Exception {
+        // The in-memory replay models startup cancellation as an application policy.
         live.close();
         live.close();
         live.accept(STARTED);
@@ -169,7 +187,7 @@ class LiveProtocolSpikeTest {
         assertTrue(playback.isEmpty());
         assertEquals(List.of("session.start", "session.close"), types());
 
-        live.accept(CLOSED);
+        live.accept(closed(6));
         assertEquals(OptionalLong.of(6), live.finalUsage);
     }
 
@@ -203,13 +221,24 @@ class LiveProtocolSpikeTest {
         assertTrue(playback.isEmpty());
 
         if (finalized) {
-            live.accept(CLOSED);
+            live.accept(closed(6));
         } else {
             live.connectionLost();
         }
         live.accept(usage(99));
         assertEquals(OptionalLong.of(finalized ? 6 : 5), live.latestUsage);
         assertEquals(finalized ? OptionalLong.of(6) : OptionalLong.empty(), live.finalUsage);
+    }
+
+    @Test
+    void aLowerTerminalUsageKeepsTheLatestSnapshotAndLeavesFinalUsageUnconfirmed() throws Exception {
+        live.accept(STARTED);
+        live.accept(usage(5));
+        live.close();
+        live.accept(closed(3));
+
+        assertEquals(OptionalLong.of(5), live.latestUsage);
+        assertTrue(live.finalUsage.isEmpty());
     }
 
     @ParameterizedTest
@@ -240,6 +269,10 @@ class LiveProtocolSpikeTest {
                 """.formatted(seconds, seconds);
     }
 
+    private String closed(int seconds) {
+        return CLOSED_EVENT.formatted(SESSION_SNAPSHOT, seconds);
+    }
+
     private JsonNode lastCommand() throws IOException {
         return json.readTree(sent.getLast());
     }
@@ -263,7 +296,7 @@ class LiveProtocolSpikeTest {
         private record Fragment(long endMs, String text) { }
 
         private final ArrayList<Fragment> transcript = new ArrayList<>();
-        private final HashSet<String> seen = new HashSet<>();
+        private final HashSet<String> seenDelegations = new HashSet<>();
         private final HashMap<String, String> pending = new HashMap<>();
         private State state = State.STARTING;
         private int eventSequence;
@@ -352,10 +385,10 @@ class LiveProtocolSpikeTest {
         private void rememberDelegation(JsonNode event) {
             var delegation = event.path("delegation");
             var id = delegation.path("id").textValue();
-            boolean client = "client".equals(delegation.path("target").textValue());
-            if (client && (id == null || id.isBlank() || !seen.add(id))) {
-                return; // Invalid or replayed client notices own no transcript.
+            if (id == null || id.isBlank() || !seenDelegations.add(id)) {
+                return; // Invalid or replayed notices own no transcript.
             }
+            boolean client = "client".equals(delegation.path("target").textValue());
             // Fragments that ended by the notice's offset belong to it; foreign delegations discard their span.
             long offset = event.path("offset_ms").asLong();
             var context = new StringBuilder();
@@ -415,7 +448,7 @@ class LiveProtocolSpikeTest {
         private void end() {
             state = State.ENDED;
             pending.clear();
-            seen.clear();
+            seenDelegations.clear();
             transcript.clear();
         }
     }
