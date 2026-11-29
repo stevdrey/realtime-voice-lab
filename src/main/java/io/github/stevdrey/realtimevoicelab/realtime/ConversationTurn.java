@@ -22,6 +22,7 @@ final class ConversationTurn {
     boolean itemAcknowledged;
     boolean responseRequested;
     long responseRequestedAt;
+    long layoutRevision;
     boolean firstAudioReceived;
     boolean followingTools;
     ToolExchange toolExchange;

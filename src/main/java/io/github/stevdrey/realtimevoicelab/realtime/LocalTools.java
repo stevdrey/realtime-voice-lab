@@ -18,6 +18,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetWidgetPresence;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Widget;
 import io.github.stevdrey.realtimevoicelab.ui.theme.WorkspaceAppearance;
 import io.github.stevdrey.realtimevoicelab.ui.theme.WorkspaceAppearance.BuiltIn;
 
@@ -34,6 +36,7 @@ final class LocalTools {
     private static final String PREVIEW_THEME = "previewWorkspaceTheme";
     private static final String APPLY_THEME = "applyWorkspaceTheme";
     private static final String UNDO_THEME = "undoWorkspaceTheme";
+    private static final String SET_WIDGET = "setWorkspaceWidget";
     private static final List<Tool> DEMO_TOOLS = List.of(new Tool("calculate_workspace_counter",
             "Calculate a demo counter's next value without changing the workspace.", List.of(CURRENT, DELTA)));
     private static final List<Tool> WORKSPACE_TOOLS = List.of(
@@ -53,7 +56,11 @@ final class LocalTools {
             new Tool(APPLY_THEME, "Apply a built-in app theme for this app launch. Use when asked to keep or apply it.",
                     List.of(APPEARANCE_THEME)),
             new Tool(UNDO_THEME, "Discard a temporary app theme preview or undo the last app theme change made by these tools.",
-                    List.of()));
+                    List.of()),
+            new Tool(SET_WIDGET, "When asked, add or remove the turn count (turn-count) or input transcription status "
+                    + "(input-transcription) widget. Both widgets display read-only information.",
+                    List.of(new Parameter("widget", Arrays.stream(Widget.values()).map(Widget::id).toList()),
+                            new Parameter("action", List.of("add", "remove")))));
 
     private final ObjectMapper arguments = new ObjectMapper(JsonFactory.builder()
             .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(4).maxNumberLength(16).build())
@@ -109,6 +116,10 @@ final class LocalTools {
         return value != null && value.length() <= 32 && CALL_ID.matcher(value).matches();
     }
 
+    boolean isWidgetCall(ToolPreset preset, JsonNode call) {
+        return preset == ToolPreset.TOY_WORKSPACE && SET_WIDGET.equals(call.path("name").textValue());
+    }
+
     Result execute(ToolPreset preset, JsonNode call, ToyWorkspace workspace, WorkspaceAppearance appearance) {
         if (call.has("status") && !"completed".equals(call.path("status").textValue())) {
             return error("incomplete_call", workspace, appearance);
@@ -131,6 +142,11 @@ final class LocalTools {
             switch (name) {
                 case QUERY_THEME, PREVIEW_THEME, APPLY_THEME, UNDO_THEME -> {
                     return executeTheme(name, values, workspace, appearance);
+                }
+                case SET_WIDGET -> {
+                    var widget = new SetWidgetPresence(values.path("widget").textValue(),
+                            "add".equals(values.path("action").textValue()));
+                    return new Result(success(), workspace, appearance, widget);
                 }
             }
             int delta = values.path("delta").intValue();
@@ -194,7 +210,10 @@ final class LocalTools {
                 workspace, appearance);
     }
 
-    record Result(ObjectNode output, ToyWorkspace workspace, WorkspaceAppearance appearance) {
+    record Result(ObjectNode output, ToyWorkspace workspace, WorkspaceAppearance appearance, SetWidgetPresence widget) {
+        Result(ObjectNode output, ToyWorkspace workspace, WorkspaceAppearance appearance) {
+            this(output, workspace, appearance, null);
+        }
     }
 
     private record Tool(String name, String description, List<Parameter> parameters) {

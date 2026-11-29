@@ -31,6 +31,10 @@ import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.Origin;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.ViewUpdateException;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeTokens;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeValidator;
 import io.github.stevdrey.realtimevoicelab.ui.theme.WorkspaceAppearance;
@@ -136,6 +140,7 @@ public final class RealtimeSession implements AutoCloseable {
     private final Runnable statusChanged;
     private final Runnable eventsChanged;
     private final Consumer<Runnable> dispatchWorkspaceTools;
+    private final UiMutationHistory layoutHistory;
     private final Duration setupTimeout;
     private final Duration closeTimeout;
     private final LongSupplier nanoTime;
@@ -189,9 +194,16 @@ public final class RealtimeSession implements AutoCloseable {
      */
     public RealtimeSession(RealtimeTransport transport, Runnable statusChanged, MicrophoneCapture microphone,
                            SpeakerPlayback speaker, Runnable eventsChanged, Consumer<Runnable> dispatchWorkspaceTools) {
+        this(transport, statusChanged, microphone, speaker, eventsChanged, dispatchWorkspaceTools,
+                new UiMutationHistory(state -> {}));
+    }
+
+    public RealtimeSession(RealtimeTransport transport, Runnable statusChanged, MicrophoneCapture microphone,
+                           SpeakerPlayback speaker, Runnable eventsChanged, Consumer<Runnable> dispatchWorkspaceTools,
+                           UiMutationHistory layoutHistory) {
         this(transport, statusChanged, Duration.ofSeconds(15), Duration.ofSeconds(3),
                 System::nanoTime, RealtimeSession::timeoutAfter, microphone, speaker, eventsChanged,
-                dispatchWorkspaceTools, SessionPricing.configured());
+                dispatchWorkspaceTools, SessionPricing.configured(), layoutHistory);
     }
 
     RealtimeSession(RealtimeTransport transport, Runnable statusChanged, Duration setupTimeout, Duration closeTimeout) {
@@ -229,6 +241,14 @@ public final class RealtimeSession implements AutoCloseable {
                     LongSupplier nanoTime, LongFunction<CompletableFuture<Void>> scheduleTimeout,
                     MicrophoneCapture microphone, SpeakerPlayback speaker, Runnable eventsChanged,
                     Consumer<Runnable> dispatchWorkspaceTools, SessionPricing pricing) {
+        this(transport, statusChanged, setupTimeout, closeTimeout, nanoTime, scheduleTimeout, microphone, speaker,
+                eventsChanged, dispatchWorkspaceTools, pricing, new UiMutationHistory(state -> {}));
+    }
+
+    RealtimeSession(RealtimeTransport transport, Runnable statusChanged, Duration setupTimeout, Duration closeTimeout,
+                    LongSupplier nanoTime, LongFunction<CompletableFuture<Void>> scheduleTimeout,
+                    MicrophoneCapture microphone, SpeakerPlayback speaker, Runnable eventsChanged,
+                    Consumer<Runnable> dispatchWorkspaceTools, SessionPricing pricing, UiMutationHistory layoutHistory) {
         this.pricing = pricing;
         this.transport = transport;
         this.microphone = microphone;
@@ -236,6 +256,7 @@ public final class RealtimeSession implements AutoCloseable {
         this.statusChanged = statusChanged;
         this.eventsChanged = eventsChanged;
         this.dispatchWorkspaceTools = dispatchWorkspaceTools;
+        this.layoutHistory = Objects.requireNonNull(layoutHistory);
         this.setupTimeout = setupTimeout;
         this.closeTimeout = closeTimeout;
         this.nanoTime = nanoTime;
@@ -1954,7 +1975,7 @@ public final class RealtimeSession implements AutoCloseable {
         if (!withinToolOutputTime(attempt, exchange, nanoTime.getAsLong())) {
             return;
         }
-        var outputs = new ArrayList<ToolExchange.Output>();
+        var results = new ArrayList<LocalTools.Result>();
         var preset = settings.toolPreset();
         var workspace = toyWorkspace;
         var nextAppearance = appearance;
@@ -1971,7 +1992,7 @@ public final class RealtimeSession implements AutoCloseable {
                 nextAppearanceRevision++;
             }
             nextAppearance = result.appearance();
-            outputs.add(new ToolExchange.Output(call.path("call_id").textValue(), result.output().toString()));
+            results.add(result);
         }
         if (preset == ToolPreset.TOY_WORKSPACE) {
             // A deadline callback can be waiting for this monitor while the batch is evaluated.
@@ -1984,9 +2005,38 @@ public final class RealtimeSession implements AutoCloseable {
             appearanceRevision = nextAppearanceRevision;
             previewTurn = nextPreviewTurn;
         }
-        exchange.completeExecution(outputs);
+        exchange.completeExecution(toolOutputs(preset, calls, results, turn.layoutRevision));
         advanceTurn(attempt);
         statusChanged.run();
+    }
+
+    private List<ToolExchange.Output> toolOutputs(ToolPreset preset, List<JsonNode> calls, List<LocalTools.Result> results,
+                                                  long layoutRevision) {
+        var outputs = new ArrayList<ToolExchange.Output>();
+        for (int index = 0; index < results.size(); index++) {
+            var call = calls.get(index);
+            var result = results.get(index);
+            var output = result.output();
+            if (result.widget() != null) {
+                try {
+                    var change = layoutHistory.apply(new Batch(layoutRevision, List.of(result.widget())), Origin.TOOL);
+                    switch (change.status()) {
+                        case APPLIED -> {
+                            layoutRevision = change.state().version();
+                            output.put("changed", true);
+                        }
+                        case UNCHANGED -> output.put("changed", false);
+                        default -> output.put("ok", false).put("error", change.status().name().toLowerCase(Locale.ROOT));
+                    }
+                } catch (ViewUpdateException failure) {
+                    output.put("ok", false).put("error", "view_failed");
+                }
+            } else if (localTools.isWidgetCall(preset, call)) {
+                layoutHistory.recordInvalidWidgetRequest();
+            }
+            outputs.add(new ToolExchange.Output(call.path("call_id").textValue(), output.toString()));
+        }
+        return outputs;
     }
 
     private void finishVoiceResponse(Attempt attempt, ConversationTurn turn, JsonNode response,
@@ -2171,6 +2221,10 @@ public final class RealtimeSession implements AutoCloseable {
             // An unidentified response may still be running. Abort on timeout before allowing a new session.
             startDeadline(attempt, RESPONSE_CORRELATION_TIMEOUT, Failure.RESPONSE_TIMEOUT);
             if (active == attempt) {
+                if (!turn.followingTools) {
+                    // A widget tool from this response cannot overwrite a later local layout choice.
+                    turn.layoutRevision = layoutHistory.state().version();
+                }
                 turn.responseRequestedAt = nanoTime.getAsLong();
                 turn.firstAudioReceived = false;
                 attempt.usage.requestSent(turn.responseRequestKey());

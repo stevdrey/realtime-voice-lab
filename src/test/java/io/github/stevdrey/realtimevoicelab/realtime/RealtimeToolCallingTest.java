@@ -5,6 +5,7 @@ import java.net.http.WebSocket;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,6 +18,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
 import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetWidgetPresence;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Widget;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory.Origin;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationState;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeTokens;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeTokens.Density;
 import io.github.stevdrey.realtimevoicelab.ui.theme.WorkspaceAppearance;
@@ -37,16 +45,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class RealtimeToolCallingTest {
     private static final String COUNTER = "calculate_workspace_counter";
     private static final String ARGUMENTS = "{\"current\":40,\"delta\":2}";
+    private static final String SET_WIDGET = "setWorkspaceWidget";
+    private static final String ADD_COUNT = "{\"widget\":\"turn-count\",\"action\":\"add\"}";
     private final ObjectMapper json = new ObjectMapper();
     private final FakeTransport transport = new FakeTransport();
     private final ArrayDeque<Runnable> workspaceTasks = new ArrayDeque<>();
     private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(1).toNanos());
+    private final UiMutationHistory layout = new UiMutationHistory(state -> {});
     private LongSupplier clock = now::get;
     private CompletableFuture<Void> latestDeadline;
     private final RealtimeSession session = new RealtimeSession(transport, () -> {},
             Duration.ofSeconds(15), Duration.ofSeconds(3), () -> clock.getAsLong(),
             nanos -> latestDeadline = new CompletableFuture<>(), new MicrophoneCapture(),
-            new SpeakerPlayback(), () -> {}, workspaceTasks::addLast);
+            new SpeakerPlayback(), () -> {}, workspaceTasks::addLast, SessionPricing.load(null, null), layout);
     private FakeTransport.Socket socket;
 
     @BeforeEach
@@ -120,7 +131,8 @@ class RealtimeToolCallingTest {
         var configured = json.readTree(socket.writes.getFirst()).path("session");
         assertEquals("auto", configured.path("tool_choice").textValue());
         assertEquals(List.of("changeColor", "setTheme", "incrementCounter", "resetWorkspace",
-                        "queryWorkspaceTheme", "previewWorkspaceTheme", "applyWorkspaceTheme", "undoWorkspaceTheme"),
+                        "queryWorkspaceTheme", "previewWorkspaceTheme", "applyWorkspaceTheme", "undoWorkspaceTheme",
+                        SET_WIDGET),
                 configured.path("tools").valueStream().map(tool -> tool.path("name").textValue()).toList());
         assertEquals(List.of("indigo", "blue", "green", "amber"),
                 configured.at("/tools/0/parameters/properties/color/enum").valueStream()
@@ -131,6 +143,15 @@ class RealtimeToolCallingTest {
                      "properties":{"theme":{"type":"string","enum":["default","ocean"]}}}
                     """), configured.at("/tools/" + index + "/parameters"));
         }
+        assertEquals(json.readTree("""
+                {"type":"object","additionalProperties":false,"required":["widget","action"],
+                 "properties":{"widget":{"type":"string","enum":["turn-count","input-transcription"]},
+                               "action":{"type":"string","enum":["add","remove"]}}}
+                """), configured.at("/tools/8/parameters"));
+        ObjectNode unsafe = configured.deepCopy();
+        ((ObjectNode) unsafe.at("/tools/8/parameters/properties/widget")).putArray("enum")
+                .add("turn-count").add("mic-button");
+        assertNull(new LocalTools().confirmedPreset(unsafe));
         ObjectNode changed = configured.deepCopy();
         ((ObjectNode) changed.at("/tools/5/parameters/properties/theme")).putArray("enum").add("default").add("custom");
         assertNull(new LocalTools().confirmedPreset(changed));
@@ -290,13 +311,84 @@ class RealtimeToolCallingTest {
         assertSame(WorkspaceAppearance.DEFAULT, session.appearance());
     }
 
+    @Test
+    void authorizesWidgetChangesOnlyInTheWorkspacePreset() throws Exception {
+        var key = startTurn("unauthorized");
+        socket.text(done("unauthorized", "completed", key, call("widget", SET_WIDGET, ADD_COUNT)), true);
+        assertOutput(lastWrite(), "widget", "{\"ok\":false,\"error\":\"unknown_tool\"}");
+        assertTrue(workspaceTasks.isEmpty());
+        assertTrue(layout.audit().isEmpty());
+        assertSame(UiMutationState.INITIAL, layout.state());
+    }
+
+    @Test
+    void appliesOrderedWidgetCallsAndAuditsRedactedResults() throws Exception {
+        connectWorkspace();
+        var key = startTurn("widgets");
+        var terminal = done("widgets", "completed", key, call("add", SET_WIDGET, ADD_COUNT),
+                call("duplicate", SET_WIDGET, ADD_COUNT),
+                call("bad", SET_WIDGET, "{\"widget\":\"private-synthetic-widget\",\"action\":\"add\"}"),
+                call("add_transcription", SET_WIDGET, "{\"widget\":\"input-transcription\",\"action\":\"add\"}"),
+                call("remove", SET_WIDGET, "{\"widget\":\"turn-count\",\"action\":\"remove\"}"));
+        socket.text(terminal, true);
+        socket.text(terminal, true);
+        assertEquals(1, workspaceTasks.size());
+        assertSame(UiMutationState.INITIAL, layout.state());
+        workspaceTasks.removeFirst().run();
+
+        assertOutput(lastWrite(), "add", "{\"ok\":true,\"changed\":true}");
+        acknowledge(lastWrite());
+        assertOutput(lastWrite(), "duplicate", "{\"ok\":false,\"error\":\"duplicate_widget\"}");
+        acknowledge(lastWrite());
+        assertOutput(lastWrite(), "bad", "{\"ok\":false,\"error\":\"invalid_arguments\"}");
+        acknowledge(lastWrite());
+        assertOutput(lastWrite(), "add_transcription", "{\"ok\":true,\"changed\":true}");
+        acknowledge(lastWrite());
+        assertOutput(lastWrite(), "remove", "{\"ok\":true,\"changed\":true}");
+        acknowledge(lastWrite());
+        assertEquals("none", lastWrite().at("/response/tool_choice").textValue());
+        assertEquals(Set.of(Widget.INPUT_TRANSCRIPTION), layout.state().widgets());
+        assertEquals(3, layout.state().version());
+        assertEquals(List.of(UiMutationRegistry.Status.APPLIED, UiMutationRegistry.Status.APPLIED,
+                UiMutationRegistry.Status.INVALID_WIDGET_REQUEST, UiMutationRegistry.Status.DUPLICATE_WIDGET,
+                UiMutationRegistry.Status.APPLIED), layout.audit().stream().map(UiMutationHistory.AuditEntry::status)
+                .toList());
+        assertTrue(layout.audit().stream().allMatch(entry -> entry.origin() == Origin.TOOL));
+        assertFalse(layout.audit().toString().contains("private-synthetic"));
+        assertFalse(session.inspectedEvents().toString().contains("private-synthetic"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsWidgetResultsSupersededByAnOperatorUndo(boolean alreadyQueued) throws Exception {
+        connectWorkspace();
+        var key = startTurn("stale");
+        var terminal = done("stale", "completed", key, call("stale_widget", SET_WIDGET, ADD_COUNT));
+        if (alreadyQueued) {
+            socket.text(terminal, true);
+        }
+        var edit = new SetWidgetPresence(Widget.INPUT_TRANSCRIPTION.id(), true);
+        assertEquals(UiMutationRegistry.Status.APPLIED, layout.apply(new Batch(0, List.of(edit)), Origin.OPERATOR)
+                .status());
+        assertEquals(UiMutationRegistry.Status.APPLIED, layout.undo().status());
+        if (!alreadyQueued) {
+            socket.text(terminal, true);
+        }
+        workspaceTasks.removeFirst().run();
+        assertOutput(lastWrite(), "stale_widget", "{\"ok\":false,\"error\":\"stale_version\"}");
+        assertTrue(layout.state().widgets().isEmpty());
+        assertEquals(2, layout.state().version());
+        assertEquals(UiMutationRegistry.Status.STALE_VERSION, layout.audit().getFirst().status());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"cancel", "reconnect", "timeout"})
     void queuedWorkspaceBatchCannotMutateAfterItLosesItsTurn(String ending) throws Exception {
         connectWorkspace();
         var key = startTurn("old");
         socket.text(done("old", "completed", key, call("queued", "incrementCounter", "{\"delta\":5}"),
-                call("queued_theme", "applyWorkspaceTheme", "{\"theme\":\"ocean\"}")), true);
+                call("queued_theme", "applyWorkspaceTheme", "{\"theme\":\"ocean\"}"),
+                call("queued_widget", SET_WIDGET, ADD_COUNT)), true);
         assertEquals(1, workspaceTasks.size());
         switch (ending) {
             case "cancel" -> session.cancelTurn();
@@ -309,6 +401,8 @@ class RealtimeToolCallingTest {
         assertEquals(writes, socket.writes.size());
         assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
         assertSame(WorkspaceAppearance.DEFAULT, session.appearance());
+        assertSame(UiMutationState.INITIAL, layout.state());
+        assertTrue(layout.audit().isEmpty());
         if ("timeout".equals(ending)) {
             assertFailure(Failure.ITEM_ACK_TIMEOUT);
         } else {
@@ -325,7 +419,8 @@ class RealtimeToolCallingTest {
         }
         var key = startTurn("expiring");
         socket.text(done("expiring", "completed", key, call("count", "incrementCounter", "{\"delta\":5}"),
-                call("late_preview", "previewWorkspaceTheme", "{\"theme\":\"ocean\"}")), true);
+                call("late_preview", "previewWorkspaceTheme", "{\"theme\":\"ocean\"}"),
+                call("late_widget", SET_WIDGET, ADD_COUNT)), true);
         if (failure == Failure.ITEM_ACK_TIMEOUT) {
             now.addAndGet(RealtimeSession.TOOL_OUTPUT_TIMEOUT.toNanos() - 1);
         }
@@ -344,6 +439,8 @@ class RealtimeToolCallingTest {
 
         assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
         assertSame(WorkspaceAppearance.DEFAULT, session.appearance());
+        assertSame(UiMutationState.INITIAL, layout.state());
+        assertTrue(layout.audit().isEmpty());
         assertFalse(socket.writes.stream().skip(writes).anyMatch(write -> write.contains("\"function_call_output\"")));
         if (failure == Failure.SESSION_LIMIT) {
             assertEquals(State.CLOSING, session.status().state());

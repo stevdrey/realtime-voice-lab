@@ -24,6 +24,8 @@ With **Toy workspace and themes** selected, ask for the current app theme or ask
 
 Use **Layout** in the header to put the conversation on the right, enlarge the message field, or hide the toy workspace. Clear **Hide toy workspace** to show it when the **Toy workspace and themes** preset is selected. Layout choices apply to the current window and can be changed during a session. See [RVL-020](../../issues/53).
 
+Use **Show turn count** and **Show transcription status** under **Layout** to add or remove read-only widgets. With **Toy workspace and themes** enabled, you can also ask the assistant to add or remove either widget. Use **Undo layout change** to restore the previous layout or **Reset layout** to restore the defaults. **Recent layout activity** shows up to eight local outcomes. See [RVL-021](../../issues/54).
+
 ## Goals
 - Inspect GA WebSocket events and learn the session lifecycle.
 - Talk to `gpt-realtime-2.1-mini` using text and push-to-talk audio.

@@ -3,11 +3,15 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.CheckMenuItem?>
 <?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.CustomMenuItem?>
 <?import javafx.scene.control.Label?>
+<?import javafx.scene.control.Menu?>
 <?import javafx.scene.control.MenuButton?>
+<?import javafx.scene.control.MenuItem?>
 <?import javafx.scene.control.ProgressBar?>
 <?import javafx.scene.control.ProgressIndicator?>
 <?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.control.SeparatorMenuItem?>
 <?import javafx.scene.control.SplitPane?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.layout.FlowPane?>
@@ -31,6 +35,21 @@
                     <CheckMenuItem fx:id="transcriptOnRight" id="transcript-on-right" text="Conversation on right"/>
                     <CheckMenuItem fx:id="largeMessageInput" id="large-message-input" text="Larger message field"/>
                     <CheckMenuItem fx:id="hideToyPanel" id="hide-toy-panel" text="Hide toy workspace"/>
+                    <SeparatorMenuItem/>
+                    <CheckMenuItem fx:id="showTurnCount" id="show-turn-count" text="Show turn count"/>
+                    <CheckMenuItem fx:id="showInputTranscription" id="show-input-transcription" text="Show transcription status"/>
+                    <SeparatorMenuItem/>
+                    <MenuItem fx:id="undoLayout" id="undo-layout" text="Undo layout change"/>
+                    <MenuItem fx:id="resetLayout" id="reset-layout" text="Reset layout"/>
+                    <Menu id="layout-activity" text="Recent layout activity">
+                        <CustomMenuItem fx:id="layoutAuditItem" hideOnClick="false">
+                            <content>
+                                <VBox fx:id="layoutAudit" id="layout-audit">
+                                    <Label text="No layout activity yet."/>
+                                </VBox>
+                            </content>
+                        </CustomMenuItem>
+                    </Menu>
                 </items>
             </MenuButton>
             <Button fx:id="themeButton" id="theme-button" text="Theme" styleClass="text-action"/>
@@ -54,6 +73,12 @@
             <SplitPane fx:id="mainPanels" id="main-panels" dividerPositions="0.5" VBox.vgrow="ALWAYS">
                 <VBox minWidth="260" styleClass="lab-panel">
                     <Label text="CONVERSATION" styleClass="panel-title" labelFor="${conversation}"/>
+                    <VBox fx:id="widgetStrip" id="workspace-widgets">
+                        <Label fx:id="turnCountWidget" id="widget-turn-count" styleClass="caption"
+                               visible="false" wrapText="true"/>
+                        <Label fx:id="inputTranscriptionWidget" id="widget-input-transcription" styleClass="caption"
+                               visible="false" wrapText="true"/>
+                    </VBox>
                     <StackPane VBox.vgrow="ALWAYS">
                         <ScrollPane fx:id="conversation" id="conversation-content" accessibleText="Conversation"
                                     focusTraversable="true" fitToWidth="true" hbarPolicy="NEVER">
