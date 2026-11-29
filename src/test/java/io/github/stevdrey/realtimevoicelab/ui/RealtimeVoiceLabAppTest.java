@@ -2813,6 +2813,115 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    private enum LayoutPttEnd {
+        SELECT_THEN_RELEASE, RELEASE_THEN_SELECT, ESCAPE
+    }
+
+    @ParameterizedTest
+    @EnumSource(LayoutPttEnd.class)
+    void opensLayoutWithMouseDuringHeldPushToTalk(LayoutPttEnd end, @TempDir Path directory)
+            throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), new FakeSpeaker().playback(),
+                        stage.focusedProperty(), new ThemeProfileStore(directory));
+                connectButton(stage).fire();
+                stage.requestFocus();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.ready();
+            awaitOnFxThread(() -> stage.isFocused() && "Hold to talk".equals(micStatus(stage)),
+                    "Push-to-talk was unavailable");
+            onFxThread(() -> {
+                stage.getScene().lookup("#mic-button").requestFocus();
+                new Robot().keyPress(KeyCode.SPACE);
+                return null;
+            });
+            microphone.queueBlocks(4);
+            awaitOnFxThread(() -> "Recording · 0.2 s".equals(micStatus(stage)), "Space did not start a recording");
+            onFxThread(() -> {
+                clickWithRobot(layoutMenu(stage));
+                return null;
+            });
+            awaitOnFxThread(() -> layoutMenu(stage).isShowing(), "The mouse did not open Layout");
+            onFxThread(() -> {
+                assertSame(stage.getScene().lookup("#mic-button"), stage.getScene().getFocusOwner());
+                assertTrue(hasRecordingLevel(stage), "Opening Layout cancelled the recording");
+                assertEquals(0, microphone.closes.get());
+                assertEquals(1, socket.writes.size());
+                new Robot().keyType(KeyCode.DOWN);
+                return null;
+            });
+            awaitOnFxThread(() -> layoutItem(stage, "transcript-on-right").getStyleableNode().isFocused(),
+                    "The first menu option did not receive popup focus");
+            onFxThread(() -> {
+                new Robot().keyPress(KeyCode.SPACE);
+                return null;
+            });
+            onFxThread(() -> {
+                assertTrue(layoutMenu(stage).isShowing(), "A repeat of the held key activated the menu option");
+                assertFalse(layoutItem(stage, "transcript-on-right").isSelected());
+                assertTrue(hasRecordingLevel(stage));
+                if (end == LayoutPttEnd.ESCAPE) {
+                    new Robot().keyType(KeyCode.ESCAPE);
+                } else if (end == LayoutPttEnd.RELEASE_THEN_SELECT) {
+                    new Robot().keyRelease(KeyCode.SPACE);
+                }
+                return null;
+            });
+            if (end == LayoutPttEnd.ESCAPE) {
+                awaitOnFxThread(() -> !layoutMenu(stage).isShowing() && microphone.closes.get() == 1,
+                        "Escape did not cancel the recording and dismiss Layout");
+                onFxThread(() -> {
+                    new Robot().keyRelease(KeyCode.SPACE);
+                    return null;
+                });
+                onFxThread(() -> {
+                    assertFalse(layoutItem(stage, "transcript-on-right").isSelected());
+                    assertEquals(1, socket.writes.size(), "A release after Escape uploaded the cancelled take");
+                    return null;
+                });
+                return;
+            }
+            if (end == LayoutPttEnd.RELEASE_THEN_SELECT) {
+                awaitOnFxThread(() -> socket.writes.size() == 3, "The open menu swallowed the microphone release");
+            }
+            onFxThread(() -> {
+                assertTrue(layoutMenu(stage).isShowing());
+                clickWithRobot(layoutItem(stage, "transcript-on-right").getStyleableNode());
+                return null;
+            });
+            awaitOnFxThread(() -> layoutItem(stage, "transcript-on-right").isSelected()
+                    && !layoutMenu(stage).isShowing(), "The layout command did not apply");
+            onFxThread(() -> {
+                var panels = (SplitPane) stage.getScene().lookup("#main-panels");
+                assertTrue(sceneX(panels.getItems().getFirst()) > sceneX(panels.getItems().getLast()));
+                assertSame(stage.getScene().lookup("#mic-button"), stage.getScene().getFocusOwner());
+                if (end == LayoutPttEnd.SELECT_THEN_RELEASE) {
+                    assertTrue(hasRecordingLevel(stage), "Applying the layout cancelled the recording");
+                    assertEquals(1, socket.writes.size());
+                    new Robot().keyRelease(KeyCode.SPACE);
+                }
+                return null;
+            });
+            awaitOnFxThread(() -> socket.writes.size() == 3 && microphone.closes.get() == 1,
+                    "Space release did not submit the original recording");
+            assertEquals(1, microphone.opens.get());
+            assertTrue(socket.writes.get(1).contains("input_audio_buffer.append"));
+            assertTrue(socket.writes.get(2).contains("input_audio_buffer.commit"));
+        } finally {
+            onFxThread(() -> {
+                new Robot().keyRelease(KeyCode.SPACE);
+                stage.close();
+                return null;
+            });
+        }
+    }
+
     @Test
     void changesLayoutWhileListeningAndPlayingAndKeepsStopUsable(@TempDir Path directory) throws Exception {
         var transport = new FakeTransport();
@@ -2849,11 +2958,7 @@ class RealtimeVoiceLabAppTest {
             awaitOnFxThread(() -> layoutMenu(stage).isShowing() && socket.writes.size() == 2,
                     "The Layout menu did not open during VAD capture");
             onFxThread(() -> {
-                var item = layoutItem(stage, "transcript-on-right").getStyleableNode();
-                var bounds = item.localToScreen(item.getBoundsInLocal());
-                var robot = new Robot();
-                robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
-                robot.mouseClick(MouseButton.PRIMARY);
+                clickWithRobot(layoutItem(stage, "transcript-on-right").getStyleableNode());
                 return null;
             });
             awaitOnFxThread(() -> layoutItem(stage, "transcript-on-right").isSelected()
@@ -2918,6 +3023,13 @@ class RealtimeVoiceLabAppTest {
 
     private double sceneX(Node node) {
         return node.localToScene(node.getLayoutBounds()).getMinX();
+    }
+
+    private void clickWithRobot(Node node) {
+        var bounds = node.localToScreen(node.getBoundsInLocal());
+        var robot = new Robot();
+        robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
+        robot.mouseClick(MouseButton.PRIMARY);
     }
 
     private MenuButton layoutMenu(Stage stage) {

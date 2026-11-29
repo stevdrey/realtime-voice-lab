@@ -32,6 +32,7 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.css.PseudoClass;
+import javafx.event.EventHandler;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
@@ -290,12 +291,48 @@ public final class WorkspaceController {
 
     private void installLayoutControls() {
         layout = new WorkspaceLayout(mainPanels, composer, toyPanel);
+        layoutButton.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == MouseButton.PRIMARY
+                    && (activeMicGesture == MicGesture.SPACE || activeMicGesture == MicGesture.ENTER)) {
+                // Keep the held keyboard gesture on the mic when the operator opens the menu by mouse.
+                if (layoutButton.isShowing()) {
+                    layoutButton.hide();
+                } else {
+                    layoutButton.show();
+                }
+                event.consume();
+            }
+        });
+        // Popup key events can reach the menu before the workspace's microphone filters.
+        EventHandler<KeyEvent> popupMicKeys = this::routeLayoutMicKeys;
+        transcriptOnRight.parentPopupProperty().addListener((observable, previous, popup) -> {
+            if (previous != null) {
+                previous.removeEventFilter(KeyEvent.ANY, popupMicKeys);
+            }
+            if (popup != null) {
+                popup.addEventFilter(KeyEvent.ANY, popupMicKeys);
+            }
+        });
         transcriptOnRight.setOnAction(event -> changeLayout(new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT,
                 transcriptOnRight.isSelected() ? TranscriptPosition.RIGHT : TranscriptPosition.LEFT)));
         largeMessageInput.setOnAction(event -> changeLayout(new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT,
                 largeMessageInput.isSelected() ? ControlSize.LARGE : ControlSize.STANDARD)));
         hideToyPanel.setOnAction(event -> changeLayout(new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE,
                 hideToyPanel.isSelected() ? PanelVisibility.HIDDEN : PanelVisibility.WHEN_AVAILABLE)));
+    }
+
+    private void routeLayoutMicKeys(KeyEvent event) {
+        if (event.getEventType() == KeyEvent.KEY_RELEASED) {
+            releaseMicKey(event);
+        } else if (event.getEventType() == KeyEvent.KEY_PRESSED) {
+            if (event.getCode() == KeyCode.ESCAPE && activeMicGesture != null) {
+                finishMicGesture(false);
+                layoutButton.hide();
+                event.consume();
+            } else {
+                consumeMicKeyRepeat(event);
+            }
+        }
     }
 
     private void changeLayout(UiMutation operation) {
@@ -410,22 +447,8 @@ public final class WorkspaceController {
             }
         });
         // The modal and the workspace share sceneRoot. A release may land in either subtree.
-        sceneRoot.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
-            var key = event.getCode();
-            var scope = heldMicKeys.remove(key);
-            if (scope != null && (scope == MicKeyScope.WORKSPACE || event.getTarget() == micButton)) {
-                if (activeMicGesture == keyboardMicGesture(key)) {
-                    finishMicGesture(true);
-                }
-                event.consume();
-            }
-        });
-        sceneRoot.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            // Consume repeats across controls while the window retains focus.
-            if (heldMicKeys.get(event.getCode()) == MicKeyScope.WORKSPACE) {
-                event.consume();
-            }
-        });
+        sceneRoot.addEventFilter(KeyEvent.KEY_RELEASED, this::releaseMicKey);
+        sceneRoot.addEventFilter(KeyEvent.KEY_PRESSED, this::consumeMicKeyRepeat);
         root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
                 if (activeMicGesture != null) {
@@ -441,6 +464,24 @@ public final class WorkspaceController {
                 finishMicGesture(false);
             }
         });
+    }
+
+    private void releaseMicKey(KeyEvent event) {
+        var key = event.getCode();
+        var scope = heldMicKeys.remove(key);
+        if (scope != null && (scope == MicKeyScope.WORKSPACE || event.getTarget() == micButton)) {
+            if (activeMicGesture == keyboardMicGesture(key)) {
+                finishMicGesture(true);
+            }
+            event.consume();
+        }
+    }
+
+    private void consumeMicKeyRepeat(KeyEvent event) {
+        // Consume repeats across controls while the window retains focus.
+        if (heldMicKeys.get(event.getCode()) == MicKeyScope.WORKSPACE) {
+            event.consume();
+        }
     }
 
     private MicGesture keyboardMicGesture(KeyCode key) {

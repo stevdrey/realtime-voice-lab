@@ -185,12 +185,15 @@ The clean build also runs the headless JavaFX and fake-session suites. The follo
 ```sh
 ./gradlew --offline javaToolchains test --tests '*UiMutationRegistryTest' \
   --tests '*RealtimeVoiceLabAppTest.commitsLayoutAsOneFxTransactionAndRestoresTheViewOnFailure' \
-  --tests '*RealtimeVoiceLabAppTest.changesLayoutWhileListeningAndPlayingAndKeepsStopUsable'
+  --tests '*RealtimeVoiceLabAppTest.changesLayoutWhileListeningAndPlayingAndKeepsStopUsable' \
+  --tests '*RealtimeVoiceLabAppTest.opensLayoutWithMouseDuringHeldPushToTalk'
 ./gradlew --offline clean build
 ```
 
-The focused run passed 21 tests. The clean build passed 388 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1. Gradle clears the API key and display environment for tests.
+The focused run passed 24 tests. The clean build passed 391 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1. Gradle clears the API key and display environment for tests.
 
 At 760 × 520, the tests apply all three layout mutations in one batch and inject a failure in its last view update. They verify rollback without consuming the revision, an unchanged split width, and preservation of the focused composer, its draft and its selection. The suite also checks stale revisions, an attempted resize of the protected microphone, and calls from outside the FX Application Thread or after the workspace closes.
 
-The synthetic operator journey opens **Layout** with the keyboard and chooses an option with the mouse during VAD capture. It checks that capture and playback continue on the existing devices and that **Stop** cancels playback and drops a late PCM chunk. Another case applies a layout while Space is held on the microphone, then uses Escape and verifies that releasing Space does not upload the cancelled take. Native display and window-manager behavior, screen readers, physical audio and live Realtime were not exercised.
+The synthetic operator journey opens **Layout** with the keyboard and chooses an option with the mouse during VAD capture. It checks that capture and playback continue on the existing devices and that **Stop** cancels playback and drops a late PCM chunk. In push-to-talk, another case applies a batch directly while Space is held and checks cancellation with Escape.
+
+The mouse regression holds Space on the microphone, opens **Layout** with the mouse and checks that focus and capture stay on the original microphone. A repeated Space press leaves the focused menu option untouched. Releasing Space before or after choosing the option submits exactly one take. Escape while the menu is open dismisses it and cancels the take. Native display and window-manager behavior, screen readers, physical audio and live Realtime were not exercised.
