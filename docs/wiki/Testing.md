@@ -178,4 +178,19 @@ env -u OPENAI_API_KEY -u DISPLAY -u WAYLAND_DISPLAY ./gradlew --offline clean bu
 
 The registry tests use synthetic layout snapshots. They exercise all three registered operations, immutable inputs and results, and one revision advance per changed batch. A rejected batch preserves the original snapshot even if earlier operations in the batch were valid. The cases include unknown IDs, protected controls, mismatched properties, duplicate assignments and stale revisions after the layout returns to its initial values.
 
-The clean build also runs the existing headless JavaFX and fake-session suites. Scene-graph application of these mutations is covered by the follow-up in [RVL-020](https://github.com/stevdrey/realtime-voice-lab/issues/53). No manual desktop, physical audio or live Realtime verification is required to exercise the registry.
+The clean build also runs the headless JavaFX and fake-session suites. The following section covers how the workspace applies these mutations.
+
+## RVL-020 workspace layout verification
+
+```sh
+./gradlew --offline javaToolchains test --tests '*UiMutationRegistryTest' \
+  --tests '*RealtimeVoiceLabAppTest.commitsLayoutAsOneFxTransactionAndRestoresTheViewOnFailure' \
+  --tests '*RealtimeVoiceLabAppTest.changesLayoutWhileListeningAndPlayingAndKeepsStopUsable'
+./gradlew --offline clean build
+```
+
+The focused run passed 21 tests. The clean build passed 388 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1. Gradle clears the API key and display environment for tests.
+
+At 760 × 520, the tests apply all three layout mutations in one batch and inject a failure in its last view update. They verify rollback without consuming the revision, an unchanged split width, and preservation of the focused composer, its draft and its selection. The suite also checks stale revisions, an attempted resize of the protected microphone, and calls from outside the FX Application Thread or after the workspace closes.
+
+The synthetic operator journey opens **Layout** with the keyboard and chooses an option with the mouse during VAD capture. It checks that capture and playback continue on the existing devices and that **Stop** cancels playback and drops a late PCM chunk. Another case applies a layout while Space is held on the microphone, then uses Escape and verifies that releasing Space does not upload the cancelled take. Native display and window-manager behavior, screen readers, physical audio and live Realtime were not exercised.

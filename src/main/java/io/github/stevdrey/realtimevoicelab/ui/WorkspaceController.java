@@ -20,6 +20,11 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.ToyWorkspace;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.TranscriptPosition;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeProfileStore;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -32,11 +37,14 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
@@ -95,6 +103,7 @@ public final class WorkspaceController {
     private boolean mouseHeld;
     private MicGesture activeMicGesture;
     private boolean disposed;
+    private WorkspaceLayout layout;
     private Stage settingsDialog;
     private RealtimeSession.State settingsDialogState;
 
@@ -102,6 +111,11 @@ public final class WorkspaceController {
     private VBox root;
 
     @FXML private StackPane sceneRoot;
+    @FXML private MenuButton layoutButton;
+    @FXML private CheckMenuItem transcriptOnRight;
+    @FXML private CheckMenuItem largeMessageInput;
+    @FXML private CheckMenuItem hideToyPanel;
+    @FXML private SplitPane mainPanels;
     @FXML private Button themeButton;
     @FXML private ThemeProfilesController themeProfilesController;
 
@@ -204,7 +218,7 @@ public final class WorkspaceController {
         latencyValue.setTooltip(new Tooltip(latencyHelp));
         latencyValue.setAccessibleHelp(latencyHelp);
         modelSelector.getItems().setAll(Model.values());
-        toyPanel.managedProperty().bind(toyPanel.visibleProperty());
+        installLayoutControls();
         metrics.widthProperty().addListener((observable, previous, width) -> layoutMetrics());
         metrics.spacingProperty().addListener((observable, previous, spacing) -> layoutMetrics());
         for (var column : List.of(latencyMetric, elapsedMetric, costMetric)) {
@@ -272,6 +286,43 @@ public final class WorkspaceController {
             renderSession();
         });
         renderSession();
+    }
+
+    private void installLayoutControls() {
+        layout = new WorkspaceLayout(mainPanels, composer, toyPanel);
+        transcriptOnRight.setOnAction(event -> changeLayout(new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT,
+                transcriptOnRight.isSelected() ? TranscriptPosition.RIGHT : TranscriptPosition.LEFT)));
+        largeMessageInput.setOnAction(event -> changeLayout(new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT,
+                largeMessageInput.isSelected() ? ControlSize.LARGE : ControlSize.STANDARD)));
+        hideToyPanel.setOnAction(event -> changeLayout(new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE,
+                hideToyPanel.isSelected() ? PanelVisibility.HIDDEN : PanelVisibility.WHEN_AVAILABLE)));
+    }
+
+    private void changeLayout(UiMutation operation) {
+        try {
+            applyLayout(new UiMutation.Batch(layout.state().version(), List.of(operation)));
+            layoutButton.setTooltip(null);
+        } catch (RuntimeException failure) {
+            // Keep the menu consistent with the committed layout after a view failure.
+            renderLayoutChoices();
+            layoutButton.setTooltip(new Tooltip("The layout change could not be applied."));
+        }
+    }
+
+    UiMutationRegistry.Result applyLayout(UiMutation.Batch batch) {
+        if (!Platform.isFxApplicationThread() || disposed) {
+            throw new IllegalStateException("Layout changes require an open workspace on the FX Application Thread");
+        }
+        var result = layout.apply(batch);
+        renderLayoutChoices();
+        return result;
+    }
+
+    private void renderLayoutChoices() {
+        var current = layout.state();
+        transcriptOnRight.setSelected(current.transcriptPosition() == TranscriptPosition.RIGHT);
+        largeMessageInput.setSelected(current.messageInputSize() == ControlSize.LARGE);
+        hideToyPanel.setSelected(current.toyPanelVisibility() == PanelVisibility.HIDDEN);
     }
 
     private void showSettings() {
@@ -540,10 +591,11 @@ public final class WorkspaceController {
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
         renderConversation(workspace.turns(), mode, vad, restricted);
         renderMetrics(workspace);
-        toyPanel.setVisible(settings.values().toolPreset() == ToolPreset.TOY_WORKSPACE);
-        if (toyPanel.isVisible()) {
+        boolean toyAvailable = settings.values().toolPreset() == ToolPreset.TOY_WORKSPACE;
+        if (toyAvailable) {
             renderToy(workspace.toy());
         }
+        layout.setToyAvailable(toyAvailable);
     }
 
     private void renderMetrics(RealtimeSession.Workspace workspace) {

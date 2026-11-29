@@ -22,6 +22,8 @@ Open **Theme** in the app header to apply **Ocean**, save the current appearance
 
 With **Toy workspace and themes** selected, ask for the current app theme or ask to preview **Ocean**. The app shows the preview and the header button changes to **Theme preview**. Open it to **Keep preview** or **Discard preview**. Closing the dialog also discards the preview. You can ask to apply a built-in theme directly, and **Undo theme change** restores the prior appearance after you apply or keep a tool-suggested theme. Save through the Theme dialog to retain an applied appearance as a profile. See [RVL-018](../../issues/51).
 
+Use **Layout** in the header to put the conversation on the right, enlarge the message field, or hide the toy workspace. Clear **Hide toy workspace** to show it when the **Toy workspace and themes** preset is selected. Layout choices apply to the current window and can be changed during a session. See [RVL-020](../../issues/53).
+
 ## Goals
 - Inspect GA WebSocket events and learn the session lifecycle.
 - Talk to `gpt-realtime-2.1-mini` using text and push-to-talk audio.

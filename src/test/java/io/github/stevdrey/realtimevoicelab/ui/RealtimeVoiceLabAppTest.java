@@ -31,6 +31,11 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Preset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.TranscriptPosition;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationRegistry;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeProfileStore;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeTokens;
 import io.github.stevdrey.realtimevoicelab.ui.theme.ThemeTokens.ColorRole;
@@ -43,12 +48,15 @@ import javafx.css.PseudoClass;
 import javafx.event.Event;
 import javafx.event.EventType;
 import javafx.fxml.FXMLLoader;
+import javafx.geometry.NodeOrientation;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SplitPane;
@@ -86,6 +94,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -2657,6 +2666,267 @@ class RealtimeVoiceLabAppTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    void commitsLayoutAsOneFxTransactionAndRestoresTheViewOnFailure(@TempDir Path directory) throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var stage = onFxThread(Stage::new);
+        var batch = new UiMutation.Batch(0, List.of(
+                new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT, TranscriptPosition.RIGHT),
+                new UiMutation.ResizeControl(UiMutationRegistry.MESSAGE_INPUT, ControlSize.LARGE),
+                new UiMutation.SetPanelVisibility(UiMutationRegistry.TOY_WORKSPACE, PanelVisibility.HIDDEN)));
+        try {
+            var controller = onFxThread(() -> {
+                var theme = new WorkspaceTheme();
+                var workspace = new WorkspaceController(transport, microphone.microphone(),
+                        new FakeSpeaker().playback(), new ThemeProfileStore(directory), theme);
+                var loader = new FXMLLoader(getClass().getResource("workspace.fxml"));
+                loader.setController(workspace);
+                var scene = new Scene(loader.load(), 760, 520);
+                scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
+                theme.apply(scene, ThemeTokens.defaults());
+                stage.setScene(scene);
+                stage.setOnHidden(event -> workspace.dispose());
+                stage.show();
+                var dialog = openSettings(stage);
+                this.<ToolPreset>combo(dialog, "#settings-tool-preset").setValue(ToolPreset.TOY_WORKSPACE);
+                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                return workspace;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.opened();
+            socket.created();
+            socket.textWrite.complete(socket);
+            var defaults = SessionSettings.DEFAULT;
+            socket.updated(new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                    defaults.instructions(), defaults.turnDetection(), ToolPreset.TOY_WORKSPACE), null);
+            assertThrows(IllegalStateException.class, () -> controller.applyLayout(batch));
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var panels = (SplitPane) scene.lookup("#main-panels");
+                var conversation = panels.getItems().getFirst();
+                var inspector = panels.getItems().getLast();
+                var composer = (TextField) scene.lookup("#text-composer");
+                var toy = scene.lookup("#toy-workspace");
+                var cancel = scene.lookup("#cancel-text");
+                var mic = scene.lookup("#mic-button");
+                var root = scene.getRoot();
+                panels.setDividerPositions(0.42);
+                root.applyCss();
+                root.layout();
+                double initialHeight = composer.getHeight();
+                double initialPanelWidth = conversation.getLayoutBounds().getWidth();
+                assertTrue(sceneX(conversation) < sceneX(inspector));
+                assertTrue(toy.isVisible() && toy.isManaged());
+                composer.setText("Synthetic draft");
+                composer.requestFocus();
+                composer.selectRange(1, 5);
+
+                var unapproved = new UiMutation.Batch(0, List.of(batch.operations().getFirst(),
+                        new UiMutation.ResizeControl("mic-button", ControlSize.LARGE)));
+                assertEquals(UiMutationRegistry.Status.UNKNOWN_COMPONENT, controller.applyLayout(unapproved).status());
+                assertEquals(NodeOrientation.LEFT_TO_RIGHT, panels.getNodeOrientation());
+
+                // Fail on the last render step, after the transcript and input have been changed.
+                toy.visibleProperty().bind(new SimpleBooleanProperty(true));
+                var mirroredBeforeFailure = new AtomicBoolean();
+                panels.nodeOrientationProperty().addListener((observable, previous, next) -> {
+                    if (next == NodeOrientation.RIGHT_TO_LEFT) {
+                        mirroredBeforeFailure.set(true);
+                    }
+                });
+                assertThrows(RuntimeException.class, () -> controller.applyLayout(batch));
+                toy.visibleProperty().unbind();
+                root.applyCss();
+                root.layout();
+                assertTrue(mirroredBeforeFailure.get());
+                assertTrue(sceneX(conversation) < sceneX(inspector));
+                assertEquals(initialHeight, composer.getHeight());
+                assertTrue(toy.isVisible() && toy.isManaged());
+                assertSame(composer, scene.getFocusOwner());
+                assertEquals("ynth", composer.getSelectedText());
+                assertFalse(layoutItem(stage, "transcript-on-right").isSelected());
+
+                var result = controller.applyLayout(batch);
+                assertEquals(UiMutationRegistry.Status.APPLIED, result.status());
+                assertEquals(1, result.state().version());
+                assertEquals(UiMutationRegistry.Status.STALE_VERSION, controller.applyLayout(batch).status());
+                root.applyCss();
+                root.layout();
+                assertTrue(sceneX(conversation) > sceneX(inspector));
+                assertEquals(initialPanelWidth, conversation.getLayoutBounds().getWidth(), 1);
+                assertEquals(NodeOrientation.LEFT_TO_RIGHT, composer.getEffectiveNodeOrientation());
+                assertTrue(composer.getHeight() > initialHeight);
+                assertFalse(toy.isVisible());
+                assertFalse(toy.isManaged());
+                assertSame(composer, scene.getFocusOwner());
+                assertEquals("Synthetic draft", composer.getText());
+                assertEquals("ynth", composer.getSelectedText());
+                assertSame(cancel, scene.lookup("#cancel-text"));
+                assertSame(mic, scene.lookup("#mic-button"));
+                assertFalse(mic.isDisabled());
+                for (var control : List.of(cancel, mic, connectButton(stage))) {
+                    var bounds = control.localToScene(control.getLayoutBounds());
+                    assertTrue(bounds.getMinX() >= 0 && bounds.getMaxX() <= scene.getWidth());
+                    assertTrue(bounds.getMinY() >= 0 && bounds.getMaxY() <= scene.getHeight());
+                }
+                assertTrue(layoutItem(stage, "transcript-on-right").isSelected());
+                assertTrue(layoutItem(stage, "large-message-input").isSelected());
+                assertTrue(layoutItem(stage, "hide-toy-panel").isSelected());
+                assertEquals(1, socket.writes.size());
+                mic.requestFocus();
+                pressFocusedKey(stage, KeyCode.SPACE);
+                return null;
+            });
+            microphone.queueBlocks(4);
+            awaitOnFxThread(() -> hasRecordingLevel(stage), "The microphone did not start the manual take");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var mic = scene.lookup("#mic-button");
+                var moveBack = new UiMutation.Batch(1, List.of(
+                        new UiMutation.MoveTranscript(UiMutationRegistry.TRANSCRIPT, TranscriptPosition.LEFT)));
+                assertEquals(UiMutationRegistry.Status.APPLIED, controller.applyLayout(moveBack).status());
+                assertSame(mic, scene.getFocusOwner());
+                assertTrue(hasRecordingLevel(stage));
+                assertFalse(scene.lookup("#toy-workspace").isVisible());
+                pressFocusedKey(stage, KeyCode.ESCAPE);
+                Event.fireEvent(mic, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", KeyCode.SPACE,
+                        false, false, false, false));
+                return null;
+            });
+            awaitOnFxThread(() -> microphone.closes.get() == 1, "Escape did not cancel the manual take");
+            assertEquals(1, socket.writes.size(), "A release after cancellation uploaded the interrupted take");
+            onFxThread(() -> {
+                stage.close();
+                var lateChange = new UiMutation.Batch(2, batch.operations());
+                assertThrows(IllegalStateException.class, () -> controller.applyLayout(lateChange));
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void changesLayoutWhileListeningAndPlayingAndKeepsStopUsable(@TempDir Path directory) throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var speaker = new FakeSpeaker();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), speaker.playback(),
+                        stage.focusedProperty(), new ThemeProfileStore(directory));
+                var dialog = openSettings(stage);
+                this.<TurnDetection>combo(dialog, "#settings-turn-detection").setValue(TurnDetection.SERVER_VAD);
+                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                stage.requestFocus();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.opened();
+            socket.created();
+            socket.textWrite.complete(socket);
+            var defaults = SessionSettings.DEFAULT;
+            socket.updated(new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                    defaults.instructions(), TurnDetection.SERVER_VAD), null);
+            awaitOnFxThread(() -> stage.isFocused() && "Start listening".equals(micStatus(stage)),
+                    "VAD microphone was unavailable");
+            onFxThread(() -> {
+                ((Button) stage.getScene().lookup("#mic-button")).fire();
+                layoutMenu(stage).requestFocus();
+                new Robot().keyType(KeyCode.SPACE);
+                return null;
+            });
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> layoutMenu(stage).isShowing() && socket.writes.size() == 2,
+                    "The Layout menu did not open during VAD capture");
+            onFxThread(() -> {
+                var item = layoutItem(stage, "transcript-on-right").getStyleableNode();
+                var bounds = item.localToScreen(item.getBoundsInLocal());
+                var robot = new Robot();
+                robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
+                robot.mouseClick(MouseButton.PRIMARY);
+                return null;
+            });
+            awaitOnFxThread(() -> layoutItem(stage, "transcript-on-right").isSelected()
+                            && !layoutMenu(stage).isShowing(), "The layout command did not apply");
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 3 && micStatus(stage).startsWith("Listening"),
+                    "Layout selection interrupted the existing microphone stream");
+            assertEquals(1, microphone.opens.get());
+            assertEquals(0, microphone.closes.get());
+
+            for (var type : List.of("speech_started", "speech_stopped", "committed")) {
+                socket.text("{\"type\":\"input_audio_buffer." + type + "\",\"item_id\":\"input-1\"}", true);
+            }
+            var responseRequest = new ObjectMapper().readTree(socket.writes.getLast());
+            socket.text("""
+                    {"type":"response.created","response":{"id":"reply-1","metadata":%s}}
+                    """.formatted(responseRequest.at("/response/metadata")), true);
+            var pcm = microphone.block(1);
+            sendVoiceChunk(socket, 1, pcm);
+            awaitOnFxThread(() -> !speaker.devices.isEmpty() && speaker.devices.getFirst().written().length == pcm.length
+                    && micStatus(stage).contains("Speaking"), "The reply did not reach the speaker");
+            var device = speaker.devices.getFirst();
+            var writes = List.copyOf(socket.writes);
+            onFxThread(() -> {
+                var stop = (Button) stage.getScene().lookup("#cancel-text");
+                stop.requestFocus();
+                var size = layoutItem(stage, "large-message-input");
+                size.setSelected(true);
+                size.fire();
+                assertSame(stop, stage.getScene().getFocusOwner());
+                assertEquals("Stop playback", stop.getAccessibleText());
+                assertFalse(stop.isDisabled());
+                return null;
+            });
+            device.playBufferedFrames();
+            sendVoiceChunk(socket, 1, pcm);
+            awaitOnFxThread(() -> device.written().length == 2 * pcm.length, "Audio stopped on the original speaker");
+            assertFalse(device.closed || device.stopped || device.flushed);
+            assertEquals(writes, socket.writes);
+            onFxThread(() -> {
+                ((Button) stage.getScene().lookup("#cancel-text")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> device.closed && device.flushed, "Stop did not clean up the original speaker");
+            assertTrue(socket.writes.stream().anyMatch(write -> write.contains("\"type\":\"response.cancel\"")));
+            sendVoiceChunk(socket, 1, pcm);
+            onFxThread(() -> {
+                assertEquals(1, speaker.devices.size());
+                assertEquals(2 * pcm.length, device.written().length);
+                assertTrue(layoutItem(stage, "transcript-on-right").isSelected());
+                assertTrue(layoutItem(stage, "large-message-input").isSelected());
+                assertSession(stage, "Connected", "Disconnect", false);
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    private double sceneX(Node node) {
+        return node.localToScene(node.getLayoutBounds()).getMinX();
+    }
+
+    private MenuButton layoutMenu(Stage stage) {
+        return (MenuButton) stage.getScene().lookup("#layout-button");
+    }
+
+    private CheckMenuItem layoutItem(Stage stage, String id) {
+        return (CheckMenuItem) layoutMenu(stage).getItems().stream().filter(item -> id.equals(item.getId()))
+                .findFirst().orElseThrow();
     }
 
     @Test
