@@ -117,6 +117,54 @@ class RealtimeSettingsTest {
         }
     }
 
+    @Test
+    void storesTextModeVadPreferenceAndRoleWithoutAnUpdateAndAcknowledgesEffectiveAudioChanges() throws Exception {
+        try (var session = new RealtimeSession(transport, () -> {})) {
+            var freeText = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), Mode.TEXT, DEFAULT.instructions(),
+                    TurnDetection.MANUAL, DEFAULT.toolPreset(), RoleDefinition.FREE_CONVERSATION);
+            assertTrue(session.configure(freeText, State.DISCONNECTED));
+            var socket = open(session);
+            socket.textWrite.complete(socket);
+            socket.updated(freeText, null);
+            assertEquals(State.READY, session.status().state());
+            int writes = socket.writes.size();
+
+            var coachText = new SessionSettings(freeText.model(), freeText.voice(), Mode.TEXT, freeText.instructions(),
+                    TurnDetection.SERVER_VAD, freeText.toolPreset(), RoleDefinition.ENGLISH_COACH);
+            assertTrue(session.configure(coachText, State.READY));
+            assertEquals(writes, socket.writes.size());
+            assertEquals(coachText, session.workspace().settings().values());
+            assertFalse(session.workspace().settings().applying());
+            assertTrue(session.workspace().canSend());
+
+            var coachAudio = new SessionSettings(coachText.model(), coachText.voice(), Mode.AUDIO,
+                    coachText.instructions(), coachText.turnDetection(), coachText.toolPreset(), coachText.role());
+            assertTrue(session.configure(coachAudio, State.READY));
+            assertEquals(writes + 1, socket.writes.size());
+            var update = json.readTree(socket.writes.getLast());
+            assertEquals("server_vad", update.at("/session/audio/input/turn_detection/type").textValue());
+            assertTrue(session.workspace().settings().applying());
+            assertEquals(coachText, session.workspace().settings().values());
+            socket.updated(coachAudio, null);
+            assertEquals(coachAudio, session.workspace().settings().values());
+            assertTrue(session.workspace().microphone().canStart());
+
+            var semanticVad = new SessionSettings(coachAudio.model(), coachAudio.voice(), Mode.AUDIO,
+                    coachAudio.instructions(), TurnDetection.SEMANTIC_VAD, coachAudio.toolPreset(), coachAudio.role());
+            assertTrue(session.configure(semanticVad, State.READY));
+            assertEquals(writes + 2, socket.writes.size());
+            update = json.readTree(socket.writes.getLast());
+            assertEquals("semantic_vad", update.at("/session/audio/input/turn_detection/type").textValue());
+            assertTrue(session.workspace().settings().applying());
+            assertFalse(session.workspace().canSend());
+            assertEquals(coachAudio, session.workspace().settings().values());
+            socket.updated(semanticVad, null);
+            assertEquals(semanticVad, session.workspace().settings().values());
+            assertFalse(session.workspace().settings().applying());
+            assertTrue(session.workspace().canSend());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void restoresPcmOutputWhenSwitchingFromTextToAudio(boolean voiceLocked) throws Exception {

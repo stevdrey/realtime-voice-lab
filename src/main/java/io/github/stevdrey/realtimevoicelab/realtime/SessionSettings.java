@@ -57,10 +57,11 @@ public record SessionSettings(Model model, Voice voice, Mode mode, String instru
         return role.workspaceCapability(toolPreset);
     }
 
-    /** Compares every value sent to the provider. The role is local policy and is excluded. */
+    /** Compares effective provider configuration, excluding local-only settings. */
     boolean sameProviderSettings(SessionSettings other) {
         return model == other.model && voice == other.voice && mode == other.mode
-                && instructions.equals(other.instructions) && turnDetection == other.turnDetection
+                && instructions.equals(other.instructions)
+                && effectiveTurnDetection() == other.effectiveTurnDetection()
                 && toolPreset == other.toolPreset;
     }
 

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.http.WebSocket;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -11,13 +12,15 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
-import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
+import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
+import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetWidgetPresence;
@@ -50,6 +53,8 @@ class RealtimeToolCallingTest {
     private static final String ADD_COUNT = "{\"widget\":\"turn-count\",\"action\":\"add\"}";
     private final ObjectMapper json = new ObjectMapper();
     private final FakeTransport transport = new FakeTransport();
+    private final FakeMicrophone microphone = new FakeMicrophone();
+    private final FakeSpeaker speaker = new FakeSpeaker();
     private final ArrayDeque<Runnable> workspaceTasks = new ArrayDeque<>();
     private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(1).toNanos());
     private Runnable renderLayout = () -> {};
@@ -58,8 +63,8 @@ class RealtimeToolCallingTest {
     private CompletableFuture<Void> latestDeadline;
     private final RealtimeSession session = new RealtimeSession(transport, () -> {},
             Duration.ofSeconds(15), Duration.ofSeconds(3), () -> clock.getAsLong(),
-            nanos -> latestDeadline = new CompletableFuture<>(), new MicrophoneCapture(),
-            new SpeakerPlayback(), () -> {}, workspaceTasks::addLast, SessionPricing.load(null, null), layout);
+            nanos -> latestDeadline = new CompletableFuture<>(), microphone.microphone(),
+            speaker.playback(), () -> {}, workspaceTasks::addLast, SessionPricing.load(null, null), layout);
     private FakeTransport.Socket socket;
 
     @BeforeEach
@@ -409,7 +414,7 @@ class RealtimeToolCallingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"cancel", "disconnect", "reconnect", "timeout"})
+    @ValueSource(strings = {"cancel", "disconnect", "reconnect-other-role", "reconnect-same-role", "timeout"})
     void queuedWorkspaceBatchCannotMutateAfterItLosesItsTurn(String ending) throws Exception {
         var defaults = SessionSettings.DEFAULT;
         var coach = new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
@@ -427,10 +432,12 @@ class RealtimeToolCallingTest {
         switch (ending) {
             case "cancel" -> session.cancelTurn();
             case "disconnect" -> session.disconnect();
-            case "reconnect" -> {
-                openSession(SessionSettings.DEFAULT);
-                socket.updated();
-                assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
+            case "reconnect-other-role", "reconnect-same-role" -> {
+                var next = "reconnect-same-role".equals(ending) ? coach : SessionSettings.DEFAULT;
+                openSession(next);
+                socket.updated(next, null);
+                assertNotSame(oldSocket, socket);
+                assertEquals(next, session.workspace().settings().values());
             }
             case "timeout" -> now.addAndGet(RealtimeSession.TOOL_OUTPUT_TIMEOUT.toNanos());
             default -> throw new AssertionError(ending);
@@ -453,6 +460,101 @@ class RealtimeToolCallingTest {
         } else {
             assertTrue(session.workspace().canSend());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"TEXT, DEMO_COUNTER", "TEXT, TOY_WORKSPACE", "AUDIO, DEMO_COUNTER", "AUDIO, TOY_WORKSPACE"})
+    void englishCoachCompletesATurnWithEachModeAndToolPreset(Mode mode, ToolPreset preset) throws Exception {
+        var defaults = SessionSettings.DEFAULT;
+        var coach = new SessionSettings(defaults.model(), defaults.voice(), mode,
+                RoleDefinition.ENGLISH_COACH.instructions(), defaults.turnDetection(), preset, RoleDefinition.ENGLISH_COACH);
+        openSession(coach);
+        var configured = lastWrite().path("session");
+        assertEquals("""
+                Help the user practice conversational English. Reply in English and adapt to their level.
+                Offer one brief, encouraging correction when useful, then ask one natural follow-up question.""",
+                configured.path("instructions").textValue());
+        assertEquals(mode.modality(), configured.at("/output_modalities/0").textValue());
+        assertEquals(preset, new LocalTools().confirmedPreset(configured));
+        socket.updated(coach, null);
+        assertEquals(State.READY, session.status().state());
+
+        var key = mode == Mode.AUDIO ? startCoachVoiceTurn() : startTurn("coach");
+        assertEquals(mode.modality(), lastWrite().at("/response/output_modalities/0").textValue());
+        var tool = preset == ToolPreset.DEMO_COUNTER ? call("counter", COUNTER, ARGUMENTS)
+                : call("counter", "incrementCounter", "{\"delta\":2}");
+        socket.text(done("coach", "completed", key, tool), true);
+        if (preset == ToolPreset.TOY_WORKSPACE) {
+            assertEquals(1, workspaceTasks.size());
+            workspaceTasks.removeFirst().run();
+            assertOutput(lastWrite(), "counter", """
+                    {"ok":true,"color":"indigo","theme":"slate","counter":2}
+                    """);
+            assertEquals(2, session.workspace().toy().counter());
+        } else {
+            assertTrue(workspaceTasks.isEmpty());
+            assertOutput(lastWrite(), "counter", "{\"ok\":true,\"value\":42}");
+            assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
+        }
+        acknowledge(lastWrite());
+
+        var followUp = lastWrite();
+        assertEquals("response.create", followUp.path("type").textValue());
+        assertEquals(mode.modality(), followUp.at("/response/output_modalities/0").textValue());
+        assertEquals("none", followUp.at("/response/tool_choice").textValue());
+        var followUpKey = requestKey(followUp);
+        responseCreated("coach_follow_up", followUpKey);
+        if (mode == Mode.AUDIO) {
+            playCoachReply(followUpKey);
+        } else {
+            socket.text(done("coach_follow_up", "completed", followUpKey, message("Good practice.")), true);
+        }
+        var turn = session.workspace().turns().getFirst();
+        assertEquals(TurnState.COMPLETED, turn.state());
+        assertEquals("Good practice.", turn.output());
+        assertTrue(session.workspace().canSend());
+    }
+
+    private String startCoachVoiceTurn() throws Exception {
+        assertTrue(session.startAudio());
+        microphone.queueBlocks(3);
+        await(() -> session.workspace().microphone().seconds() >= 0.12);
+        int writes = socket.writes.size();
+        session.releaseAudio();
+        await(() -> socket.writes.size() == writes + 2);
+        assertEquals("input_audio_buffer.commit", lastWrite().path("type").textValue());
+        socket.text("""
+                {"type":"input_audio_buffer.committed","item_id":"coach-input"}
+                """, true);
+        var key = requestKey(lastWrite());
+        responseCreated("coach", key);
+        return key;
+    }
+
+    private void playCoachReply(String key) throws InterruptedException {
+        var pcm = microphone.block(1);
+        socket.text("""
+                {"type":"response.output_audio.delta","response_id":"coach_follow_up","item_id":"coach-reply",
+                 "output_index":0,"content_index":0,"delta":"%s"}
+                """.formatted(Base64.getEncoder().encodeToString(pcm)), true);
+        socket.text("""
+                {"type":"response.output_audio_transcript.done","response_id":"coach_follow_up","item_id":"coach-reply",
+                 "output_index":0,"content_index":0,"transcript":"Good practice."}
+                """, true);
+        await(() -> !speaker.devices.isEmpty() && speaker.devices.getFirst().written().length == pcm.length);
+        var device = speaker.devices.getFirst();
+        assertArrayEquals(pcm, device.written());
+        socket.text(done("coach_follow_up", "completed", key), true);
+        device.playBufferedFrames();
+        await(() -> session.workspace().canSend());
+    }
+
+    private void await(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertTrue(condition.getAsBoolean(), "Expected synthetic audio state did not arrive");
     }
 
     @ParameterizedTest

@@ -901,7 +901,7 @@ public final class RealtimeSession implements AutoCloseable {
             return false;
         }
         if (requested.sameProviderSettings(settings)) {
-            // The provider cannot observe the role, so an idle role-only change needs no session.update.
+            // Apply local settings without sending a redundant session.update.
             if (!requested.equals(settings)) {
                 replaceRole(attempt, requested);
                 settings = requested;
