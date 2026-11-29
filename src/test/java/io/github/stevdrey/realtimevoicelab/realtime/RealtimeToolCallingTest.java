@@ -677,7 +677,7 @@ class RealtimeToolCallingTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "{", "[]", "{\"current\":5}", "{\"current\":\"5\",\"delta\":1}",
-            "{\"current\":5.0,\"delta\":1}", "{\"current\":101,\"delta\":1}", "{\"current\":5,\"delta\":11}",
+            "{\"current\":5.0,\"delta\":1}", "{\"current\":101,\"delta\":1}", "{\"current\":40,\"delta\":11}",
             "{\"current\":5,\"delta\":1,\"extra\":\"synthetic-private\"}",
             "{\"current\":5,\"current\":6,\"delta\":1}", "{\"current\":5,\"delta\":1} {}",
             "{\"current\":99999999999999999999999,\"delta\":1}"})
