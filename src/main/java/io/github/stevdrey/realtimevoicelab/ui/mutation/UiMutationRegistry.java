@@ -21,10 +21,10 @@ public final class UiMutationRegistry {
             MESSAGE_INPUT, Property.CONTROL_SIZE,
             TOY_WORKSPACE, Property.PANEL_VISIBILITY);
 
-    // evaluate() keys state slots and duplicate detection by property, so each property needs exactly one component.
+    // State slots and duplicate detection use property keys, so registered property values must be unique.
     static {
         if (EnumSet.copyOf(ALLOWED_PROPERTIES.values()).size() != ALLOWED_PROPERTIES.size()) {
-            throw new IllegalStateException("Each mutation property must map to exactly one component");
+            throw new IllegalStateException("Each registered mutation property must map to exactly one component");
         }
     }
 
