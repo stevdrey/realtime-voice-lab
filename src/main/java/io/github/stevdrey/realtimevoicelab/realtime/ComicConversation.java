@@ -18,16 +18,20 @@ final class ComicConversation {
     private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
     // A single attributed line may name a character or their fictional school.
     private static final Pattern ATTRIBUTED_IDENTITY = Pattern.compile(
-            "(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5} (?:says|replies|whispers)[,:]? "
+            "(?:(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5}|"
+            + "(?!(?:i|you|he|she|it|we|they)\\b)[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
+            + "(?:says|replies|whispers)[,:]? "
             + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
+    private static final String STREET_ADDRESS_TEXT = "\\d{1,6} (?!o'clock\\b)(?:[\\p{L}\\p{N}'-]+ ){1,6}"
+            + "(?:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b\\.?";
+    private static final Pattern STREET_ADDRESS = Pattern.compile(
+            "(?:^|['\"])" + STREET_ADDRESS_TEXT + "(?=$|[,!?'\"]| ?\\(| (?:#|(?:apt|apartment|unit|suite)\\b))"
+            + "|\\b(?:(?:meet|find) (?:me|us) at |(?:send|mail|deliver) (?:it|this) to )" + STREET_ADDRESS_TEXT);
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
             + "\\bmy (?:real|full) " + NAME_LABEL + "|"
             + "^address *:|\\b(?:my|our) address(?: is\\b|'s\\b| *:)|"
             + "\\bi (?:attend|study at) (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
-            + "(?:^|['\"])\\d{1,6} (?:[\\p{L}\\p{N}'-]+ ){1,6}"
-            + "(?:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b\\.?"
-            + "(?=$|[,!?'\"]| (?:#|(?:apt|apartment|unit|suite)\\b))|"
             + "\\b(?:i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
             + "(?:home|street|email|e-mail) address|phone number|school name|date of birth|password|api[ -]?key)\\b");
     private static final Pattern UNSAFE_REQUEST = Pattern.compile(
@@ -91,7 +95,7 @@ final class ComicConversation {
     }
 
     private boolean containsPrivateDetails(String normalized) {
-        if (PRIVATE_DETAILS.matcher(normalized).find()) {
+        if (PRIVATE_DETAILS.matcher(normalized).find() || STREET_ADDRESS.matcher(normalized).find()) {
             return true;
         }
         var disclosures = IDENTITY_DISCLOSURE.matcher(normalized);

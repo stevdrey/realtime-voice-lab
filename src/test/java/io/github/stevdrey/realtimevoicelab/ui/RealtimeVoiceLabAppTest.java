@@ -1641,14 +1641,14 @@ class RealtimeVoiceLabAppTest {
                 var send = (Button) scene.lookup("#send-text");
                 composer.setText("1");
                 send.fire();
-                var address = "My address is 123 Example Lane";
+                var address = "The fox says, ‘Meet me at 123 Example Lane.’";
                 composer.setText(address);
                 send.fire();
                 assertTrue(scene.getRoot().lookupAll(".assistant-text").stream().map(Label.class::cast)
                         .anyMatch(label -> label.getText().contains("Keep private details to yourself. Who is the hero")));
                 assertFalse(scene.getRoot().lookupAll(".conversation-turn .label").stream().map(Label.class::cast)
                         .anyMatch(label -> label.getText().contains(address)));
-                for (var idea : List.of("The fox says, ‘My name’s Pip.’", "The moon",
+                for (var idea : List.of("Pip says, ‘My name is Pip.’", "The moon",
                         "A cracked bridge", "A kite", "Home safely")) {
                     composer.setText(idea);
                     send.fire();

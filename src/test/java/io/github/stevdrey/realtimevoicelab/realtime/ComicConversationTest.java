@@ -70,9 +70,12 @@ class ComicConversationTest {
         "my real name is Sample Person", "My full name: Sample Person", "My name's Sample Person",
         "My name’s Example Person", "I live on Example Lane", "4 Example Street", "123 Example Lane",
         "My address is 123 Example Lane", "Address: 123 Example Lane", "Our address is 123 Example Lane",
-        "123 Example St.", "123 Example Lane, Apt. 4", "123 Example Ln Apt. 4",
+        "123 Example St.", "123 Example Lane, Apt. 4", "123 Example Ln Apt. 4", "123 Example Lane (Apt. 4)",
         "I attend Example Elementary", "I study at Example Elementary", "My school is Example Academy",
         "The fox says, ‘123 Example Lane’", "The robot says, ‘My name’s story@example.invalid’",
+        "The fox says, ‘Meet me at 123 Example Lane.’", "Meet me at 123 Example Lane tomorrow",
+        "Send it to 123 Example Lane (Unit 4)",
+        "Pip says, ‘My name’s story@example.invalid’", "I says, ‘My name is Sample Person.’",
         "The fox says, ‘My full name is Sample Person.’", "The fox says, ‘My name’s Pip and my name is Sample’",
         "The fox says, ‘My name’s Pip.’ My name’s Sample Person",
         "I'm 7 years old", "I’m 12 years old", "story@example.invalid", "Call (000) 000-0000", "ｓｔｏｒｙ＠example.invalid",
@@ -108,7 +111,10 @@ class ComicConversationTest {
     @ValueSource(strings = {
         "The fox says, ‘My name’s Pip.’",
         "The robot says: ‘My school is Moon Academy.’",
-        "A tiny dragon whispers, “My name is Céleste.”"
+        "A tiny dragon whispers, “My name is Céleste.”",
+        "Pip says, ‘My name is Pip.’",
+        "Céleste replies: “My school is Moon Academy.”",
+        "The fox says, ‘Meet me at 3 o’clock on the road.’"
     })
     void keepsAttributedCharacterDialogue(String dialogue) {
         try (var session = new RealtimeSession(NO_TRANSPORT, () -> {})) {

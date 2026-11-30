@@ -267,11 +267,11 @@ env -u OPENAI_API_KEY ./gradlew --offline test \
 env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
 ```
 
-The focused run passed 134 tests. The clean build passed 494 tests.
+The focused run passed 143 tests. The clean build passed 503 tests.
 
-The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. The privacy cases include contracted names, direct address disclosures, abbreviated street types, apartment numbers and school disclosures.
+The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. The privacy cases include contracted names, direct address disclosures, abbreviated street types, apartment numbers in parentheses, addresses in contact phrases and school disclosures.
 
-The dialogue cases accept a single quoted line attributed to a character that gives a name or school. They check that contact details, multiple identity disclosures and dialogue followed by a separate personal disclosure are still withheld. The headless workspace journey also submits a synthetic address, checks that the protagonist question repeats without showing the address, and continues with attributed dialogue.
+The dialogue cases accept a single quoted line in which a character gives a name or school, including lines attributed by the character's name. They check that contact details, multiple identity disclosures and dialogue followed by a separate personal disclosure are still withheld. The headless workspace journey submits a synthetic address within a quoted contact phrase, checks that the protagonist question repeats without showing the address, and continues with dialogue attributed by name.
 
 The headless JavaFX journey selects the role in **Settings**, verifies text mode and disabled tools, starts a story, completes all five stages, ends the session and starts a fresh story. It checks the visible **Start story** and **End story session** labels, the longer label at 760 × 520, and the removal of submitted ideas and unsubmitted text. Session tests also cover the five-minute limit and switching away from the role. Transport assertions verify that no provider connection opens.
 
