@@ -145,6 +145,30 @@ class EventInspectorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unknownEventsNeverReadTheSessionPayload(boolean typeFirst) throws Exception {
+        var protocol = new SessionProtocol(new LocalTools());
+        var type = "\"type\":\"synthetic.future.event\"";
+        var payload = """
+                "session":{"type":"realtime","id":"synthetic-session"},"event_id":"synthetic-event",
+                "response_id":"synthetic-response","item_id":"synthetic-item","delta":"synthetic-delta"
+                """;
+
+        var unknown = protocol.parse("{" + (typeFirst ? type + "," + payload : payload + "," + type) + "}");
+
+        assertEquals(0, protocol.sessionTreeReads());
+        assertEquals(new SessionProtocol.Event("synthetic.future.event", "synthetic-event",
+                null, null, null, null, null), unknown);
+
+        var created = protocol.parse("""
+                {"type":"session.created","session":{"type":"realtime","id":"synthetic-session"}}
+                """);
+
+        assertEquals(1, protocol.sessionTreeReads());
+        assertEquals("synthetic-session", created.configuration().sessionId());
+    }
+
     @Test
     void commandDiagnosticsExcludeThePayload() {
         var protocol = new SessionProtocol(new LocalTools());
