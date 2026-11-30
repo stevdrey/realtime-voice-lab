@@ -1639,7 +1639,17 @@ class RealtimeVoiceLabAppTest {
                 assertTrue(((Label) scene.lookup(".assistant-text")).getText().contains("ages 5–8"));
                 var composer = (TextField) scene.lookup("#text-composer");
                 var send = (Button) scene.lookup("#send-text");
-                for (var idea : List.of("1", "A fox", "The moon", "A cracked bridge", "A kite", "Home safely")) {
+                composer.setText("1");
+                send.fire();
+                var address = "My address is 123 Example Lane";
+                composer.setText(address);
+                send.fire();
+                assertTrue(scene.getRoot().lookupAll(".assistant-text").stream().map(Label.class::cast)
+                        .anyMatch(label -> label.getText().contains("Keep private details to yourself. Who is the hero")));
+                assertFalse(scene.getRoot().lookupAll(".conversation-turn .label").stream().map(Label.class::cast)
+                        .anyMatch(label -> label.getText().contains(address)));
+                for (var idea : List.of("The fox says, ‘My name’s Pip.’", "The moon",
+                        "A cracked bridge", "A kite", "Home safely")) {
                     composer.setText(idea);
                     send.fire();
                     assertEquals("", composer.getText());

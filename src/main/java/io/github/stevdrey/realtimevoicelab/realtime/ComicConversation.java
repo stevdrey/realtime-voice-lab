@@ -12,11 +12,22 @@ final class ComicConversation {
     private static final String COMPLETE = "You finished your comic outline! Your five ideas are in the conversation.";
     private static final int MAX_IDEA_CHARS = 240;
     private static final Pattern FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
+    private static final String NAME_LABEL = "name(?: is\\b|'s\\b| *:)";
+    private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
+    private static final String IDENTITY_LABEL = "my (?:" + NAME_LABEL + "|" + SCHOOL_LABEL + ")";
+    private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
+    // A single attributed line may name a character or their fictional school.
+    private static final Pattern ATTRIBUTED_IDENTITY = Pattern.compile(
+            "(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5} (?:says|replies|whispers)[,:]? "
+            + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
-            + "\\bmy (?:real |full )?name(?: is\\b|'s\\b| *:)|"
-            + "\\bmy school(?: is\\b| *:)|\\bi attend (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
-            + "^\\d{1,6} (?:[\\p{L}\\p{N}'-]+ ){1,6}(?:street|lane|avenue|road|drive|court|boulevard)\\.?$|"
+            + "\\bmy (?:real|full) " + NAME_LABEL + "|"
+            + "^address *:|\\b(?:my|our) address(?: is\\b|'s\\b| *:)|"
+            + "\\bi (?:attend|study at) (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
+            + "(?:^|['\"])\\d{1,6} (?:[\\p{L}\\p{N}'-]+ ){1,6}"
+            + "(?:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b\\.?"
+            + "(?=$|[,!?'\"]| (?:#|(?:apt|apartment|unit|suite)\\b))|"
             + "\\b(?:i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
             + "(?:home|street|email|e-mail) address|phone number|school name|date of birth|password|api[ -]?key)\\b");
     private static final Pattern UNSAFE_REQUEST = Pattern.compile(
@@ -66,8 +77,9 @@ final class ComicConversation {
             return retryIdea();
         }
         var normalized = FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
-                .replaceAll("").replace('’', '\'').toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+", " ").strip();
-        if (normalized.isEmpty() || PRIVATE_DETAILS.matcher(normalized).find() || UNSAFE_REQUEST.matcher(normalized).find()) {
+                .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
+                .toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+", " ").strip();
+        if (normalized.isEmpty() || containsPrivateDetails(normalized) || UNSAFE_REQUEST.matcher(normalized).find()) {
             return retryIdea();
         }
         step++;
@@ -76,6 +88,14 @@ final class ComicConversation {
 
     boolean finished() {
         return step == Step.values().length;
+    }
+
+    private boolean containsPrivateDetails(String normalized) {
+        if (PRIVATE_DETAILS.matcher(normalized).find()) {
+            return true;
+        }
+        var disclosures = IDENTITY_DISCLOSURE.matcher(normalized);
+        return disclosures.find() && (disclosures.find() || !ATTRIBUTED_IDENTITY.matcher(normalized).matches());
     }
 
     private String question() {
