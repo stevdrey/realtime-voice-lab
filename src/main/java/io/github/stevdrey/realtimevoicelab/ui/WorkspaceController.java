@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
 import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
@@ -42,7 +43,6 @@ import javafx.event.EventHandler;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
-import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
@@ -64,8 +64,6 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.stage.Modality;
-import javafx.stage.Stage;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 
@@ -116,13 +114,15 @@ public final class WorkspaceController {
     private boolean disposed;
     private WorkspaceLayout layout;
     private List<AuditEntry> renderedLayoutAudit = List.of();
-    private Stage settingsDialog;
+    private SessionSettingsController settingsDialog;
     private RealtimeSession.State settingsDialogState;
+    private boolean restoreSettingsFocus;
 
     @FXML
     private VBox root;
 
     @FXML private StackPane sceneRoot;
+    @FXML private StackPane settingsOverlay;
     @FXML private Label layoutError;
     @FXML private MenuButton layoutButton;
     @FXML private CheckMenuItem transcriptOnRight;
@@ -231,6 +231,7 @@ public final class WorkspaceController {
 
     @FXML
     private void initialize() {
+        settingsOverlay.managedProperty().bind(settingsOverlay.visibleProperty());
         sceneRoot.heightProperty().addListener((observable, previous, height) ->
                 root.pseudoClassStateChanged(COMPACT_HEIGHT, height.doubleValue() < COMPACT_WORKSPACE_HEIGHT));
         elapsedTimer.setCycleCount(Timeline.INDEFINITE);
@@ -292,7 +293,7 @@ public final class WorkspaceController {
         settingsButton.setOnAction(event -> showSettings());
         installMicControls();
         themeProfilesController.attach(themeButton, root, sceneRoot, themeProfiles, theme, session,
-                this::stopListeningFromTheme);
+                this::stopListening);
         connectButton.setTooltip(connectTooltip);
         connectButton.setOnAction(event -> {
             switch (renderedState) {
@@ -306,11 +307,7 @@ public final class WorkspaceController {
         composer.textProperty().addListener((observable, previous, text) -> updateSendButton());
         composer.setOnAction(event -> sendText());
         sendButton.setOnAction(event -> sendText());
-        cancelButton.setOnAction(event -> {
-            activeMicGesture = null;
-            session.cancelTurn();
-            renderSession();
-        });
+        cancelButton.setOnAction(event -> cancelTurn());
         renderSession();
     }
 
@@ -456,33 +453,60 @@ public final class WorkspaceController {
 
     private void showSettings() {
         var workspace = session.workspace();
-        if (!workspace.settings().canEdit() || settingsDialog != null) {
+        if (!canOpenSettings(workspace) || settingsDialog != null) {
             return;
         }
         var state = workspace.status().state();
-        var dialog = new Stage();
-        dialog.initOwner(root.getScene().getWindow());
-        dialog.initModality(Modality.WINDOW_MODAL);
-        dialog.setTitle("Session Settings");
+        var initialSettings = workspace.settings();
         var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
-        loader.setController(new SessionSettingsController(dialog, workspace.settings(),
+        var controller = new SessionSettingsController(initialSettings,
                 state == RealtimeSession.State.READY, requested -> {
+                    var settings = session.workspace().settings();
+                    if (settings.applying() || !settings.values().equals(initialSettings.values())) {
+                        renderSession();
+                        return false;
+                    }
                     boolean applied = session.configure(requested, state);
+                    if (applied && requested.role() != initialSettings.values().role()) {
+                        composer.clear();
+                    }
                     renderSession();
                     return applied;
-                }));
+                }, this::closeSettings, this::stopListening, this::cancelTurn);
+        loader.setController(controller);
         try {
-            var scene = new Scene(loader.load());
-            scene.getStylesheets().setAll(root.getScene().getStylesheets());
-            dialog.setScene(scene);
+            Node dialog = loader.load();
+            settingsOverlay.getChildren().setAll(dialog);
         } catch (IOException error) {
             throw new IllegalStateException("Session settings could not be loaded", error);
         }
-        dialog.setResizable(false);
-        dialog.setOnHidden(event -> settingsDialog = null);
-        settingsDialog = dialog;
+        settingsDialog = controller;
         settingsDialogState = state;
-        dialog.show();
+        settingsOverlay.setVisible(true);
+        root.setDisable(true);
+        controller.requestFocus();
+        renderSession();
+    }
+
+    private void closeSettings() {
+        if (settingsDialog == null) {
+            return;
+        }
+        settingsDialog = null;
+        settingsOverlay.setVisible(false);
+        settingsOverlay.getChildren().clear();
+        root.setDisable(false);
+        // A switch or apply can leave Settings disabled. Keep keyboard focus on an enabled control.
+        var target = Stream.<Node>of(settingsButton, connectButton, composer).filter(node -> !node.isDisabled())
+                .findFirst();
+        target.orElse(sceneRoot).requestFocus();
+        restoreSettingsFocus = target.isEmpty();
+    }
+
+    private boolean canOpenSettings(RealtimeSession.Workspace workspace) {
+        var settings = workspace.settings();
+        return !settings.applying() && activeMicGesture == null
+                && (settings.canEdit() || workspace.status().state() == RealtimeSession.State.READY);
     }
 
     void watchFocus(ObservableBooleanValue windowFocus) {
@@ -601,7 +625,13 @@ public final class WorkspaceController {
         renderSession();
     }
 
-    private void stopListeningFromTheme() {
+    private void cancelTurn() {
+        activeMicGesture = null;
+        session.cancelTurn();
+        renderSession();
+    }
+
+    private void stopListening() {
         session.stopListening();
         renderSession();
     }
@@ -625,9 +655,7 @@ public final class WorkspaceController {
         }
         disposed = true;
         elapsedTimer.stop();
-        if (settingsDialog != null) {
-            settingsDialog.close();
-        }
+        closeSettings();
         if (themeProfilesController != null) {
             themeProfilesController.dispose();
         }
@@ -714,11 +742,19 @@ public final class WorkspaceController {
             transcriptionBeforeRestricted = null;
         }
         transcriptionSelector.setDisable(!disconnected || restricted);
-        settingsButton.setDisable(!settings.canEdit());
-        settingsTooltip.setText(settings.canEdit() ? "Settings" : "Settings (unavailable while busy)");
-        if (settingsDialog != null && state != settingsDialogState) {
-            // The dialog reflects the state it opened in, so a session change closes it.
-            settingsDialog.close();
+        boolean settingsAvailable = canOpenSettings(workspace);
+        settingsButton.setDisable(!settingsAvailable);
+        settingsTooltip.setText(settingsAvailable ? "Settings" : "Settings (unavailable while busy)");
+        if (restoreSettingsFocus && settingsAvailable && settingsDialog == null) {
+            restoreSettingsFocus = false;
+            var owner = sceneRoot.getScene().getFocusOwner();
+            // The scene root holds focus until a return target is enabled or the operator chooses a control.
+            if (owner == null || owner == sceneRoot || owner.isDisabled() || !owner.isVisible()) {
+                settingsButton.requestFocus();
+            }
+        }
+        if (settingsDialog != null && (state != settingsDialogState || !settingsDialog.refresh(settings))) {
+            closeSettings();
         }
         boolean vad = settings.values().effectiveTurnDetection().automatic();
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
@@ -917,6 +953,10 @@ public final class WorkspaceController {
             case BACKLOG -> "Audio upload fell behind. Listening stopped.";
         });
         themeProfilesController.renderRecording(recording, listening, micStatus.getText());
+        if (settingsDialog != null) {
+            settingsDialog.renderListening(listening, recording, micStatus.getText());
+            settingsDialog.renderTurn(!cancelButton.isDisable(), playing);
+        }
     }
 
     private void sendText() {

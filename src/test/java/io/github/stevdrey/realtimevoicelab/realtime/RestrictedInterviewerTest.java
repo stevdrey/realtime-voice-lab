@@ -46,11 +46,11 @@ class RestrictedInterviewerTest {
         session.connectSelected(TranscriptionModel.OFF);
         var original = transport.attempts.getLast();
         original.ready();
-        assertFalse(session.configure(INTERVIEW, State.READY));
+        assertTrue(session.configure(INTERVIEW, State.READY));
         assertEquals(1, original.writes.size());
-        session.disconnect();
+        assertEquals(State.CLOSING, session.status().state());
         original.peerClose(WebSocket.NORMAL_CLOSURE, "");
-        assertTrue(session.configure(INTERVIEW, State.DISCONNECTED));
+        assertEquals(INTERVIEW, session.workspace().settings().values());
 
         session.connectSelected(TranscriptionModel.TRANSCRIBE);
         assertEquals(new RealtimeSession.Status(State.ERROR, Failure.SETTINGS_REJECTED), session.status());
@@ -71,8 +71,9 @@ class RestrictedInterviewerTest {
         assertEquals(State.READY, session.status().state());
         assertFalse(session.startAudio());
         assertFalse(session.workspace().microphone().canStart());
-        assertFalse(session.configure(SessionSettings.DEFAULT.withModel(Model.STANDARD), State.READY));
+        assertTrue(session.configure(SessionSettings.DEFAULT.withModel(Model.STANDARD), State.READY));
         assertEquals(1, socket.writes.size());
+        assertEquals(State.CLOSING, session.status().state());
     }
 
     @Test

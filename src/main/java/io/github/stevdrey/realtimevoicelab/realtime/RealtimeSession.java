@@ -888,8 +888,22 @@ public final class RealtimeSession implements AutoCloseable {
         }
         var attempt = active;
         if (attempt == null) {
+            boolean roleChanged = requested.role() != settings.role();
             settings = requested;
+            if (roleChanged) {
+                clearRoleWorkspace();
+                eventsChanged.run();
+            }
             statusChanged.run();
+            return true;
+        }
+        if (status.state() == State.READY && requested.role() != settings.role()) {
+            if (!withinSessionTime(attempt)) {
+                return false;
+            }
+            // Close the provider conversation before the new role can be used. Connect remains explicit.
+            attempt.nextRoleSettings = requested;
+            beginClose(attempt, null);
             return true;
         }
         if (status.state() != State.READY || !canStartTurn(attempt) || requested.model() != settings.model()
@@ -903,7 +917,6 @@ public final class RealtimeSession implements AutoCloseable {
         if (requested.sameProviderSettings(settings)) {
             // Apply local settings without sending a redundant session.update.
             if (!requested.equals(settings)) {
-                replaceRole(attempt, requested);
                 settings = requested;
                 statusChanged.run();
             }
@@ -1132,7 +1145,22 @@ public final class RealtimeSession implements AutoCloseable {
                 attempt.opening.cancel(true);
             }
         }
+        boolean roleChanged = attempt.nextRoleSettings != null && !disposed;
+        if (roleChanged) {
+            settings = attempt.nextRoleSettings;
+            clearRoleWorkspace();
+        }
         publish(failure == null ? State.DISCONNECTED : State.ERROR, failure);
+        if (roleChanged) {
+            eventsChanged.run();
+        }
+    }
+
+    private void clearRoleWorkspace() {
+        history.clear();
+        inspector.clear();
+        toyWorkspace = ToyWorkspace.DEFAULT;
+        audioLatency = null;
     }
 
     private Failure connectionFailure(Throwable failure) {
@@ -1987,13 +2015,12 @@ public final class RealtimeSession implements AutoCloseable {
             return;
         }
         var results = new ArrayList<LocalTools.Result>();
-        var preset = role.toolPreset();
         var workspace = toyWorkspace;
         var nextAppearance = appearance;
         long nextAppearanceRevision = appearanceRevision;
         var nextPreviewTurn = previewTurn;
         for (var call : calls) {
-            var result = localTools.execute(preset, call, workspace, nextAppearance);
+            var result = localTools.execute(role, call, workspace, nextAppearance);
             workspace = result.workspace();
             // A batch can remove and recreate the same preview before it commits.
             if (result.appearance().preview() != nextAppearance.preview()) {
@@ -2388,7 +2415,6 @@ public final class RealtimeSession implements AutoCloseable {
             return;
         }
         attempt.settingUpdate = null;
-        replaceRole(attempt, update.requested);
         settings = update.requested;
         attempt.inputConfigured = settings.mode() == Mode.AUDIO && update.acknowledged.pcmInput()
                 && update.acknowledged.turnDetection() == settings.effectiveTurnDetection();
@@ -2398,13 +2424,6 @@ public final class RealtimeSession implements AutoCloseable {
             publish(State.READY, null);
         } else {
             statusChanged.run();
-        }
-    }
-
-    private void replaceRole(Attempt attempt, SessionSettings requested) {
-        if (attempt.role.definition() != requested.role()) {
-            attempt.role.cancel();
-            attempt.role = new RoleSession(requested);
         }
     }
 
@@ -2492,7 +2511,8 @@ public final class RealtimeSession implements AutoCloseable {
     private final class Attempt implements WebSocket.Listener {
         private final long startedAt = nanoTime.getAsLong();
         private final TranscriptionModel transcriptionModel;
-        private RoleSession role = new RoleSession(settings);
+        private final RoleSession role = new RoleSession(settings);
+        private SessionSettings nextRoleSettings;
         private CompletableFuture<WebSocket> opening;
         private CompletableFuture<Void> phaseDeadline;
         private CompletableFuture<Void> sessionDeadline;

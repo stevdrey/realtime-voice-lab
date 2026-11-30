@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.WorkspaceCapability;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.SetWidgetPresence;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Widget;
@@ -118,6 +119,15 @@ final class LocalTools {
 
     boolean isWidgetCall(ToolPreset preset, JsonNode call) {
         return preset == ToolPreset.TOY_WORKSPACE && SET_WIDGET.equals(call.path("name").textValue());
+    }
+
+    Result execute(RoleSession role, JsonNode call, ToyWorkspace workspace, WorkspaceAppearance appearance) {
+        var preset = role.toolPreset();
+        if (role.cancelled() || !role.definition().toolPresets().contains(preset)
+                || preset == ToolPreset.TOY_WORKSPACE && role.workspaceCapability() != WorkspaceCapability.TOY_WORKSPACE) {
+            return error("unknown_tool", workspace, appearance);
+        }
+        return execute(preset, call, workspace, appearance);
     }
 
     Result execute(ToolPreset preset, JsonNode call, ToyWorkspace workspace, WorkspaceAppearance appearance) {

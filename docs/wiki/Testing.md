@@ -81,7 +81,7 @@ The fake socket checks the effective settings, zero provider writes for local re
 
 ### Optional paid manual smoke
 
-After explicit opt-in, use a dedicated restricted key from the process environment and launch `./gradlew --offline run`. While disconnected, select **Settings → Preset → Restricted Interviewer**, keep `gpt-realtime-2.1-mini`, and save. Use one connection, at most three provider response requests and 60 seconds of connection time. The app independently enforces its five-minute session limit, 512 output tokens per response and session tool-call quota. Use fictional inputs and disconnect at the first cap or after the scenarios.
+After explicit opt-in, use a dedicated restricted key from the process environment and launch `./gradlew --offline run`. While disconnected, select **Settings → Role → Restricted Interviewer**, keep `gpt-realtime-2.1-mini`, and save. Use one connection, at most three provider response requests and 60 seconds of connection time. The app independently enforces its five-minute session limit, 512 output tokens per response and session tool-call quota. Use fictional inputs and disconnect at the first cap or after the scenarios.
 
 | Scenario | Type | Check |
 | --- | --- | --- |
@@ -235,4 +235,26 @@ The layout error regression forces a widget render to fail during a synthetic to
 
 Run `./gradlew --offline test --tests '*RealtimeSettingsTest' --tests '*RealtimeToolCallingTest'` to check provider-equivalent settings, role capabilities and stale workspace work across reconnects. The English Coach matrix uses fake transport and audio devices for text and audio with both available tool presets.
 
-[RVL-023](https://github.com/stevdrey/realtime-voice-lab/issues/56) owns the same-connection stale-activation test. Once the supported switching flow can replace an activation with workspace work queued, replace it and drain the old callback. Assert that it leaves the counter, theme, layout and audit history intact and sends no WebSocket output. Retain the current idle guard until that switching flow is implemented.
+## RVL-023 role switching verification
+
+```sh
+env -u OPENAI_API_KEY ./gradlew --offline --no-daemon test \
+  --tests '*RealtimeSettingsTest' --tests '*RealtimeToolCallingTest' \
+  --tests '*RestrictedInterviewerTest' --tests '*RealtimeAudioOutputTest' \
+  --tests '*RealtimeVoiceLabAppTest'
+env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
+```
+
+At `b17aa00`, the focused run passed 231 tests and the clean build passed 441. With the deferred-focus and audio overlap regressions, the focused run passed 234 tests and the clean build passed 444 on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.
+
+The fake transport exercises a role switch during response generation and another while an FX tool batch is queued. It checks cancellation, close ordering, isolation from late events, and no counter, theme or layout mutation from queued work. After an explicit reconnect, the new role declares its selected preset and rejects a function from the previous preset. The fake speaker verifies that a role switch stops playback and discards buffered frames.
+
+The headless JavaFX journey opens **Settings** during a streaming reply. It closes the dialog after selecting a different role and checks that the original session continues. It then confirms **Switch and disconnect**, observes the draft and conversation clear, and uses **Connect** to open Restricted Interviewer with tools disabled. Native window-manager behavior, physical audio and live Realtime are outside this offline verification.
+
+The Settings regressions stream synthetic audio before and after dismissing the in-window dialog with Escape. They verify that focus returns to **Settings**, that the same microphone keeps listening, and that confirming the switch stops capture without committing partial audio. They also verify that **Apply** becomes available when a response finishes with Settings open, and that a pending settings update blocks reopening until the acknowledged values are available.
+
+The **Stop listening** regressions exercise Server VAD with the mouse and Semantic VAD with the keyboard at the minimum window size. They check that Settings shows the active capture, stops the microphone and clears buffered audio, and keeps the same dialog and pending edits. After the fake socket acknowledges the clear, **Apply** sends the edited instructions and turn detection on the existing connection.
+
+The deferred-focus regression holds the socket close open after a role switch. Settings regains focus when the operator leaves it unassigned, and the event filter keeps focus and its entered text when the operator moves there during disconnect.
+
+At 760 × 520 with the largest supported typography and spacing, the audio overlap regression clicks **Stop** and **Stop listening** in both orders while audio plays and VAD captures. It verifies that each action leaves the other stream active, that the dialog and its draft remain intact, and that **Apply** becomes available after the fake socket acknowledges cleanup on the same connection.

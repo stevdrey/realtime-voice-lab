@@ -168,4 +168,5 @@
         </VBox>
     </VBox>
     <fx:include fx:id="themeProfiles" source="theme-profiles.fxml"/>
+    <StackPane fx:id="settingsOverlay" id="settings-overlay" styleClass="settings-overlay" visible="false"/>
 </StackPane>
