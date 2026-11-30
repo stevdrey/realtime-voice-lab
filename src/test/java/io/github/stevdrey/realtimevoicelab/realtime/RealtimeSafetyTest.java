@@ -491,7 +491,8 @@ class RealtimeSafetyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", ",\"max_output_tokens\":\"inf\"", ",\"max_output_tokens\":513"})
+    @ValueSource(strings = {"", ",\"max_output_tokens\":\"inf\"", ",\"max_output_tokens\":513",
+            ",\"max_output_tokens\":2147483648"})
     void refusesReadinessWithoutAnEffectiveOutputCap(String cap) {
         var socket = acknowledgeConfiguration("""
                 ,"audio":{"output":{"format":{"type":"audio/pcm","rate":24000}}}%s
