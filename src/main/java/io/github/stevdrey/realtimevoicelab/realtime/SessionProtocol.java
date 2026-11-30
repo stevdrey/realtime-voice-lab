@@ -188,17 +188,27 @@ final class SessionProtocol {
         }
     }
 
-    // Read lifecycle fields and stream payloads without building a tree for every event.
     Event parse(String message) throws IOException {
+        var envelope = readEnvelope(message);
+        var type = envelope.type();
+        var eventId = envelope.eventId();
+        return switch (type) {
+            case "session.created", "session.updated" ->
+                    new Event(type, eventId, readSessionConfiguration(message), null, null, null, null);
+            case "response.output_audio.delta", "response.output_text.delta", "response.output_audio_transcript.delta",
+                 "response.output_audio.done", "response.output_audio_transcript.done",
+                 "conversation.item.input_audio_transcription.completed",
+                 "conversation.item.input_audio_transcription.failed",
+                 "input_audio_buffer.committed", "input_audio_buffer.speech_started",
+                 "input_audio_buffer.speech_stopped" -> readStreamEvent(message, envelope);
+            default -> new Event(type, eventId, null, null, null, null, null);
+        };
+    }
+
+    // Validate the entire JSON object before interpreting any type-specific fields.
+    private Envelope readEnvelope(String message) throws IOException {
         String type = null;
         String eventId = null;
-        JsonNode session = null;
-        String responseId = null;
-        String itemId = null;
-        String delta = null;
-        String transcript = null;
-        int outputIndex = -1;
-        int contentIndex = -1;
         try (var parser = factory.createParser(message)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IOException("Invalid Realtime event");
@@ -210,12 +220,50 @@ final class SessionProtocol {
                     type = textValue(parser, value);
                 } else if ("event_id".equals(field)) {
                     eventId = textValue(parser, value);
-                } else if ("response_id".equals(field)) {
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (parser.currentToken() != JsonToken.END_OBJECT || parser.nextToken() != null) {
+                throw new IOException("Invalid Realtime event");
+            }
+        }
+        return new Envelope(requiredText(type), eventId);
+    }
+
+    private Configuration readSessionConfiguration(String message) throws IOException {
+        try (var parser = factory.createParser(message)) {
+            parser.nextToken();
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                var field = parser.currentName();
+                var value = parser.nextToken();
+                if ("session".equals(field) && value == JsonToken.START_OBJECT) {
+                    return readConfiguration(mapper.readTree(parser));
+                }
+                parser.skipChildren();
+            }
+        }
+        throw new IOException("Invalid session type");
+    }
+
+    // Extract streaming payloads without building a JSON tree for text or audio deltas.
+    private Event readStreamEvent(String message, Envelope envelope) throws IOException {
+        String responseId = null;
+        String itemId = null;
+        String delta = null;
+        String transcript = null;
+        int outputIndex = -1;
+        int contentIndex = -1;
+        try (var parser = factory.createParser(message)) {
+            parser.nextToken();
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                var field = parser.currentName();
+                var value = parser.nextToken();
+                if ("response_id".equals(field)) {
                     responseId = textValue(parser, value);
                 } else if ("item_id".equals(field)) {
                     itemId = textValue(parser, value);
                 } else if ("delta".equals(field) && value == JsonToken.VALUE_STRING) {
-                    // The type may follow the delta, so decoding waits until the event is known.
                     delta = parser.getText();
                 } else if ("transcript".equals(field)) {
                     transcript = textValue(parser, value);
@@ -223,21 +271,15 @@ final class SessionProtocol {
                     outputIndex = partIndex(parser);
                 } else if ("content_index".equals(field) && value == JsonToken.VALUE_NUMBER_INT) {
                     contentIndex = partIndex(parser);
-                } else if ("session".equals(field) && value == JsonToken.START_OBJECT) {
-                    session = mapper.readTree(parser);
                 } else {
                     parser.skipChildren();
                 }
             }
-            if (parser.nextToken() != null) {
-                throw new IOException("Invalid Realtime event");
-            }
         }
 
-        type = requiredText(type);
+        var type = envelope.type();
+        var eventId = envelope.eventId();
         return switch (type) {
-            case "session.created", "session.updated" ->
-                    new Event(type, eventId, readConfiguration(session), null, null, null, null);
             case "response.output_audio.delta" ->
                     new Event(type, eventId, null, requiredId(responseId), itemId, delta,
                             new OutputPart(outputIndex, contentIndex, null));
@@ -252,12 +294,12 @@ final class SessionProtocol {
                     new Event(type, eventId, null, null, itemId, null, new OutputPart(-1, contentIndex, transcript));
             case "input_audio_buffer.committed", "input_audio_buffer.speech_started",
                  "input_audio_buffer.speech_stopped" -> new Event(type, eventId, null, null, itemId, null, null);
-            default -> new Event(type, eventId, null, null, null, null, null);
+            default -> throw new IllegalArgumentException("Unexpected Realtime stream event");
         };
     }
 
     private Configuration readConfiguration(JsonNode session) throws IOException {
-        if (session == null || !"realtime".equals(session.path("type").textValue())) {
+        if (!"realtime".equals(session.path("type").textValue())) {
             throw new IOException("Invalid session type");
         }
         var audio = session.path("audio");
@@ -375,6 +417,9 @@ final class SessionProtocol {
 
     record Event(String type, String eventId, Configuration configuration, String responseId, String itemId,
                  String encodedAudio, OutputPart part) {
+    }
+
+    private record Envelope(String type, String eventId) {
     }
 
     record OutputPart(int outputIndex, int contentIndex, String text) {

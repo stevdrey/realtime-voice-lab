@@ -7,6 +7,8 @@ import java.util.List;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -104,6 +106,42 @@ class EventInspectorTest {
             assertFalse(invalid.jsonDetail().contains("synthetic-private-text"));
             assertEquals(new RealtimeSession.Status(RealtimeSession.State.ERROR, RealtimeSession.Failure.PROTOCOL),
                     session.status());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void inspectsUnknownEventsWithOutOfRangeSessionFields(boolean typeFirst) throws Exception {
+        var transport = new FakeTransport();
+        try (var session = new RealtimeSession(transport, () -> {})) {
+            session.connect(RealtimeSession.DEFAULT_MODEL);
+            var socket = transport.attempts.getFirst();
+            socket.ready();
+            var before = session.inspectedEvents();
+            int writes = socket.writes.size();
+            var type = "\"type\":\"synthetic-private-event-type\"";
+            var payload = """
+                    "session":{"max_output_tokens":2147483648,"instructions":"synthetic-private-instructions"},
+                    "event_id":"synthetic-private-provider-id","delta":"synthetic-private-delta"
+                    """;
+
+            socket.text("{" + (typeFirst ? type + "," + payload : payload + "," + type) + "}", true);
+
+            assertEquals(new RealtimeSession.Status(RealtimeSession.State.READY, null), session.status());
+            assertFalse(socket.aborted);
+            assertEquals(writes, socket.writes.size());
+            var after = session.inspectedEvents();
+            assertEquals(before.size() + 1, after.size());
+            assertEquals(before, after.subList(0, before.size()));
+            var unknown = after.getLast();
+            assertNotNull(unknown.eventId());
+            assertTrue(unknown.eventId().matches("server-[0-9a-f]{24}"));
+            assertEquals(json.createObjectNode()
+                            .put("timestamp", unknown.timestamp().toString())
+                            .put("direction", "incoming")
+                            .put("type", "Unknown event")
+                            .put("event_id", unknown.eventId()),
+                    json.readTree(unknown.jsonDetail()));
         }
     }
 

@@ -6,11 +6,13 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.DEFAULT_MODEL;
@@ -133,6 +135,32 @@ class RealtimeSessionTest {
         socket.opened();
         socket.text(message, true);
         assertFailure(Failure.PROTOCOL, socket);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidUnknownEvents")
+    void rejectsInvalidUnknownEvents(String message) {
+        var socket = connect();
+        socket.ready();
+        socket.text(message, true);
+
+        assertFailure(Failure.PROTOCOL, socket);
+        assertEquals("Invalid event", session.inspectedEvents().getLast().type());
+    }
+
+    private static Stream<String> invalidUnknownEvents() {
+        return Stream.of(
+                """
+                {"type":"future.event","session":{"value":1,"value":2}}
+                """,
+                """
+                {"type":"future.event","session":{"value":}}
+                """,
+                """
+                {"type":"future.event"} {}
+                """,
+                "{\"type\":\"future.event\",\"session\":" + "[".repeat(32) + "0" + "]".repeat(32) + "}",
+                "{\"type\":\"future.event\",\"session\":{\"value\":" + "9".repeat(1001) + "}}");
     }
 
     @Test
