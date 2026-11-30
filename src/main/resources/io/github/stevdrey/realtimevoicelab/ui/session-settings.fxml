@@ -30,7 +30,11 @@
     </GridPane>
     <Label text="Push to talk uses hold and release. Server VAD and Semantic VAD listen after you click the microphone."
            styleClass="caption" wrapText="true"/>
-    <Label text="Instructions" labelFor="${instructions}"/>
+    <HBox alignment="CENTER_LEFT" spacing="8">
+        <Label text="Instructions" labelFor="${instructions}" HBox.hgrow="ALWAYS" maxWidth="Infinity"/>
+        <Button fx:id="resetInstructionsButton" id="settings-reset-instructions" text="Reset to role default"
+                styleClass="text-action" onAction="#resetInstructions"/>
+    </HBox>
     <TextArea fx:id="instructions" id="settings-instructions" wrapText="true" prefRowCount="4" minHeight="0"
               accessibleHelp="Up to 4,000 characters" VBox.vgrow="ALWAYS"/>
     <Label fx:id="reconnectHelp" id="settings-reconnect-help" styleClass="caption" wrapText="true"/>
@@ -43,6 +47,8 @@
         <Button fx:id="stopListeningButton" id="settings-stop-listening" text="Stop listening" styleClass="text-action"/>
     </HBox>
     <HBox spacing="8" alignment="CENTER_RIGHT">
+        <Button fx:id="stopTurnButton" id="settings-stop-turn" text="Cancel turn" styleClass="text-action"
+                visible="false" managed="false"/>
         <Button fx:id="cancelButton" id="cancel-settings" text="Cancel" onAction="#cancel" styleClass="text-action"/>
         <Button fx:id="applyButton" id="apply-settings" defaultButton="true" onAction="#apply"
                 styleClass="text-action"/>

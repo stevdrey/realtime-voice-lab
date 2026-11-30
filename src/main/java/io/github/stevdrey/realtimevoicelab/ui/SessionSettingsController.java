@@ -1,6 +1,7 @@
 package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -31,6 +32,8 @@ public final class SessionSettingsController {
     private final Predicate<SessionSettings> apply;
     private final Runnable close;
     private final Runnable stopListening;
+    private final Runnable cancelTurn;
+    private final EnumMap<Preset, String> drafts = new EnumMap<>(Preset.class);
     private final SimpleBooleanProperty canEdit = new SimpleBooleanProperty();
     private final SimpleBooleanProperty voiceLocked = new SimpleBooleanProperty();
     private Mode unrestrictedMode;
@@ -52,14 +55,17 @@ public final class SessionSettingsController {
     @FXML private Region recordingRing;
     @FXML private Label listeningStatus;
     @FXML private Button stopListeningButton;
+    @FXML private Button stopTurnButton;
+    @FXML private Button resetInstructionsButton;
 
     SessionSettingsController(SettingsView settings, boolean connected, Predicate<SessionSettings> apply,
-                              Runnable close, Runnable stopListening) {
+                              Runnable close, Runnable stopListening, Runnable cancelTurn) {
         this.settings = settings;
         this.connected = connected;
         this.apply = apply;
         this.close = close;
         this.stopListening = stopListening;
+        this.cancelTurn = cancelTurn;
         refresh(settings);
     }
 
@@ -85,6 +91,15 @@ public final class SessionSettingsController {
         listeningStatus.setText(listening ? status : "");
     }
 
+    void renderTurn(boolean canCancel, boolean playing) {
+        if (!canCancel && stopTurnButton.isFocused()) {
+            cancelButton.requestFocus();
+        }
+        stopTurnButton.setVisible(canCancel);
+        stopTurnButton.setText(playing ? "Stop" : "Cancel turn");
+        stopTurnButton.setAccessibleText(playing ? "Stop playback" : "Cancel turn");
+    }
+
     @FXML
     private void initialize() {
         var current = settings.values();
@@ -93,12 +108,6 @@ public final class SessionSettingsController {
         model.setDisable(connected);
         voice.getItems().setAll(Voice.values());
         voice.setValue(current.voice());
-        voice.disableProperty().bind(voiceLocked);
-        voiceLocked.addListener((observable, previous, locked) -> {
-            if (locked) {
-                voice.setValue(current.voice());
-            }
-        });
         mode.getItems().setAll(Mode.values());
         mode.setValue(current.mode());
         unrestrictedMode = current.restrictedInterviewer() ? SessionSettings.DEFAULT.mode() : current.mode();
@@ -115,6 +124,18 @@ public final class SessionSettingsController {
         var restricted = preset.valueProperty().isEqualTo(Preset.RESTRICTED_INTERVIEWER);
         var changingRole = Bindings.createBooleanBinding(
                 () -> preset.getValue().role() != current.role(), preset.valueProperty());
+        voice.disableProperty().bind(voiceLocked.and(changingRole.not()));
+        voiceLocked.addListener((observable, previous, locked) -> {
+            if (locked && !changingRole.get()) {
+                voice.setValue(current.voice());
+            }
+        });
+        changingRole.addListener((observable, previous, changing) -> {
+            // A locked voice can only change as part of a role switch.
+            if (!changing && voiceLocked.get()) {
+                voice.setValue(current.voice());
+            }
+        });
         mode.disableProperty().bind(restricted);
         toolPreset.disableProperty().bind(connected ? restricted.or(changingRole.not()) : restricted);
         instructions.editableProperty().bind(restricted.not());
@@ -129,7 +150,11 @@ public final class SessionSettingsController {
             var preferred = selected.role() == current.role() && connected ? current.toolPreset()
                     : previous == Preset.RESTRICTED_INTERVIEWER ? unrestrictedTools : toolPreset.getValue();
             showToolPresets(selected, preferred);
-            instructions.setText(selected.role() == current.role() ? current.instructions() : selected.instructions());
+            if (previous != Preset.RESTRICTED_INTERVIEWER) {
+                drafts.put(previous, instructions.getText());
+            }
+            instructions.setText(drafts.getOrDefault(selected,
+                    selected.role() == current.role() ? current.instructions() : selected.instructions()));
         });
         var defaultHelp = Bindings.when(voiceLocked)
                 .then("Disconnect and reconnect to change the model, voice, or tool preset.")
@@ -157,6 +182,11 @@ public final class SessionSettingsController {
             }
         });
         error.managedProperty().bind(error.visibleProperty());
+        resetInstructionsButton.disableProperty().bind(restricted.or(Bindings.createBooleanBinding(
+                () -> preset.getValue().instructions().equals(instructions.getText()),
+                instructions.textProperty(), preset.valueProperty())));
+        stopTurnButton.managedProperty().bind(stopTurnButton.visibleProperty());
+        stopTurnButton.setOnAction(event -> cancelTurn.run());
         listeningControls.managedProperty().bind(listeningControls.visibleProperty());
         recordingRing.managedProperty().bind(recordingRing.visibleProperty());
         stopListeningButton.setOnAction(event -> stopListening.run());
@@ -180,6 +210,11 @@ public final class SessionSettingsController {
         } else {
             error.setVisible(true);
         }
+    }
+
+    @FXML
+    private void resetInstructions() {
+        instructions.setText(preset.getValue().instructions());
     }
 
     @FXML

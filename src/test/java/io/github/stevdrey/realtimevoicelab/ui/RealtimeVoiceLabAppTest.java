@@ -1108,6 +1108,14 @@ class RealtimeVoiceLabAppTest {
                 assertTrue(combo(dialog, "#settings-voice").isDisabled());
                 var help = (Label) dialog.lookup("#settings-reconnect-help");
                 assertTrue(help.getText().contains("reconnect to change the model, voice, or tool preset"));
+                var voice = this.<Voice>combo(dialog, "#settings-voice");
+                var role = this.<Preset>combo(dialog, "#settings-preset");
+                role.setValue(Preset.FREE_CONVERSATION);
+                assertFalse(voice.isDisabled());
+                voice.setValue(Voice.CEDAR);
+                role.setValue(Preset.ENGLISH_COACH);
+                assertTrue(voice.isDisabled());
+                assertEquals(applied.voice(), voice.getValue());
                 ((TextArea) dialog.lookup("#settings-instructions")).setText("Synthetic rejected instructions.");
                 ((Button) dialog.lookup("#apply-settings")).fire();
                 return null;
@@ -1381,7 +1389,8 @@ class RealtimeVoiceLabAppTest {
             var saved = new ArrayList<SessionSettings>();
             var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
             loader.setController(new SessionSettingsController(
-                    new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add, () -> {}, () -> {}));
+                    new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add, () -> {}, () -> {},
+                    () -> {}));
             Region dialog = loader.load();
 
             var preset = this.<Preset>combo(dialog, "#settings-preset");
@@ -1395,8 +1404,50 @@ class RealtimeVoiceLabAppTest {
             assertEquals(Preset.ENGLISH_COACH.role(), selection.role());
             assertEquals(Preset.FREE_CONVERSATION.instructions(), selection.instructions());
             assertEquals(ToolPreset.DEMO_COUNTER, selection.toolPreset());
+
+            var reset = (Button) dialog.lookup("#settings-reset-instructions");
+            assertFalse(reset.isDisabled());
+            preset.setValue(Preset.FREE_CONVERSATION);
+            preset.setValue(Preset.ENGLISH_COACH);
+            assertEquals(Preset.FREE_CONVERSATION.instructions(), instructions.getText());
+            reset.fire();
+            assertEquals(Preset.ENGLISH_COACH.instructions(), instructions.getText());
+            assertTrue(reset.isDisabled());
             return null;
         });
+    }
+
+    @Test
+    void closesSettingsAndReenablesTheWorkspaceWhenThePeerCloses() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
+                connectButton(stage).fire();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.ready();
+            onFxThread(() -> {
+                openSettings(stage);
+                assertTrue(stage.getScene().lookup(".app-shell").isDisabled());
+                return null;
+            });
+            socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+            awaitOnFxThread(() -> stage.getScene().lookup("#settings-dialog") == null
+                            && !stage.getScene().lookup(".app-shell").isDisabled(),
+                    "A session change did not close Settings and re-enable the workspace");
+            onFxThread(() -> {
+                assertSession(stage, "Disconnected", "Connect", false);
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
     }
 
     @Test
@@ -1522,6 +1573,7 @@ class RealtimeVoiceLabAppTest {
                 var dialog = openSettings(stage);
                 var apply = (Button) dialog.lookup("#apply-settings");
                 assertTrue(apply.isDisabled());
+                assertTrue(dialog.lookup("#settings-stop-turn").isVisible());
                 var role = this.<Preset>combo(dialog, "#settings-preset");
                 role.setValue(Preset.RESTRICTED_INTERVIEWER);
                 assertEquals(List.of(ToolPreset.NONE), this.<ToolPreset>combo(dialog, "#settings-tool-preset").getItems());
@@ -1542,6 +1594,7 @@ class RealtimeVoiceLabAppTest {
             oldSocket.peerClose(1000, "");
             onFxThread(() -> {
                 assertSession(stage, "Disconnected", "Connect", false);
+                assertSame(stage.getScene().lookup("#settings-button"), stage.getScene().getFocusOwner());
                 assertTrue(stage.getScene().getRoot().lookupAll(".conversation-turn").isEmpty());
                 assertEquals(1, transport.attempts.size());
                 connectButton(stage).fire();

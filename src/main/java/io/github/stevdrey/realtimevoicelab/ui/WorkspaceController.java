@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
 import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
@@ -115,6 +116,7 @@ public final class WorkspaceController {
     private List<AuditEntry> renderedLayoutAudit = List.of();
     private SessionSettingsController settingsDialog;
     private RealtimeSession.State settingsDialogState;
+    private boolean restoreSettingsFocus;
 
     @FXML
     private VBox root;
@@ -305,11 +307,7 @@ public final class WorkspaceController {
         composer.textProperty().addListener((observable, previous, text) -> updateSendButton());
         composer.setOnAction(event -> sendText());
         sendButton.setOnAction(event -> sendText());
-        cancelButton.setOnAction(event -> {
-            activeMicGesture = null;
-            session.cancelTurn();
-            renderSession();
-        });
+        cancelButton.setOnAction(event -> cancelTurn());
         renderSession();
     }
 
@@ -474,7 +472,7 @@ public final class WorkspaceController {
                     }
                     renderSession();
                     return applied;
-                }, this::closeSettings, this::stopListening);
+                }, this::closeSettings, this::stopListening, this::cancelTurn);
         loader.setController(controller);
         try {
             Node dialog = loader.load();
@@ -498,7 +496,11 @@ public final class WorkspaceController {
         settingsOverlay.setVisible(false);
         settingsOverlay.getChildren().clear();
         root.setDisable(false);
-        settingsButton.requestFocus();
+        // A switch or apply can leave Settings disabled. Keep keyboard focus on an enabled control.
+        var target = Stream.of(settingsButton, connectButton, composer).filter(node -> !node.isDisabled())
+                .findFirst();
+        target.ifPresent(Node::requestFocus);
+        restoreSettingsFocus = target.isEmpty();
     }
 
     private boolean canOpenSettings(RealtimeSession.Workspace workspace) {
@@ -623,6 +625,12 @@ public final class WorkspaceController {
         renderSession();
     }
 
+    private void cancelTurn() {
+        activeMicGesture = null;
+        session.cancelTurn();
+        renderSession();
+    }
+
     private void stopListening() {
         session.stopListening();
         renderSession();
@@ -737,6 +745,11 @@ public final class WorkspaceController {
         boolean settingsAvailable = canOpenSettings(workspace);
         settingsButton.setDisable(!settingsAvailable);
         settingsTooltip.setText(settingsAvailable ? "Settings" : "Settings (unavailable while busy)");
+        if (restoreSettingsFocus && settingsAvailable && settingsDialog == null) {
+            restoreSettingsFocus = false;
+            // Settings was closed while every return target was disabled, such as during a role switch.
+            settingsButton.requestFocus();
+        }
         if (settingsDialog != null && (state != settingsDialogState || !settingsDialog.refresh(settings))) {
             closeSettings();
         }
@@ -939,6 +952,7 @@ public final class WorkspaceController {
         themeProfilesController.renderRecording(recording, listening, micStatus.getText());
         if (settingsDialog != null) {
             settingsDialog.renderListening(listening, recording, micStatus.getText());
+            settingsDialog.renderTurn(!cancelButton.isDisable(), playing);
         }
     }
 
