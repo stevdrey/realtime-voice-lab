@@ -6,8 +6,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
+import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -109,38 +112,57 @@ class EventInspectorTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void inspectsUnknownEventsWithOutOfRangeSessionFields(boolean typeFirst) throws Exception {
+    @ParameterizedTest(name = "typeFirst={0}, fragmented={1}")
+    @CsvSource({"true, false", "false, false", "false, true"})
+    void inspectsUnknownEventsWithUnrelatedSessionAndStreamingFields(boolean typeFirst, boolean fragmented)
+            throws Exception {
         var transport = new FakeTransport();
-        try (var session = new RealtimeSession(transport, () -> {})) {
+        var speaker = new FakeSpeaker();
+        try (var session = new RealtimeSession(transport, () -> {},
+                new FakeMicrophone().microphone(), speaker.playback())) {
             session.connect(RealtimeSession.DEFAULT_MODEL);
             var socket = transport.attempts.getFirst();
             socket.ready();
+            socket.text("""
+                    {"type":"conversation.created","event_id":"synthetic-private-provider-id"}
+                    """, true);
             var before = session.inspectedEvents();
+            var alias = before.getLast().eventId();
+            assertNotNull(alias);
+            assertTrue(alias.matches("server-[0-9a-f]{24}"));
             int writes = socket.writes.size();
             var type = "\"type\":\"synthetic-private-event-type\"";
             var payload = """
                     "session":{"max_output_tokens":2147483648,"instructions":"synthetic-private-instructions"},
-                    "event_id":"synthetic-private-provider-id","delta":"synthetic-private-delta"
-                    """;
+                    "event_id":"synthetic-private-provider-id","delta":"%s","response_id":"%s",
+                    "output_index":2147483648,"content_index":2147483649,"transcript":"synthetic-private-transcript"
+                    """.formatted("!synthetic-private-delta".repeat(4096),
+                            "r".repeat(SessionProtocol.MAX_ID_CHARS + 1));
 
-            socket.text("{" + (typeFirst ? type + "," + payload : payload + "," + type) + "}", true);
+            if (fragmented) {
+                socket.text("{" + payload + ",", false);
+                assertEquals(before, session.inspectedEvents());
+                assertEquals(writes, socket.writes.size());
+                socket.text(type + "}", true);
+            } else {
+                socket.text("{" + (typeFirst ? type + "," + payload : payload + "," + type) + "}", true);
+            }
 
             assertEquals(new RealtimeSession.Status(RealtimeSession.State.READY, null), session.status());
             assertFalse(socket.aborted);
             assertEquals(writes, socket.writes.size());
+            assertEquals(RealtimeSession.SpeakerState.IDLE, session.workspace().speaker().state());
+            assertTrue(speaker.devices.isEmpty());
             var after = session.inspectedEvents();
             assertEquals(before.size() + 1, after.size());
             assertEquals(before, after.subList(0, before.size()));
             var unknown = after.getLast();
-            assertNotNull(unknown.eventId());
-            assertTrue(unknown.eventId().matches("server-[0-9a-f]{24}"));
+            assertEquals(alias, unknown.eventId());
             assertEquals(json.createObjectNode()
                             .put("timestamp", unknown.timestamp().toString())
                             .put("direction", "incoming")
                             .put("type", "Unknown event")
-                            .put("event_id", unknown.eventId()),
+                            .put("event_id", alias),
                     json.readTree(unknown.jsonDetail()));
         }
     }
