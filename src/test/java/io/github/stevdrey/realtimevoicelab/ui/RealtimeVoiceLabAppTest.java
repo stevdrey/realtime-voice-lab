@@ -1275,13 +1275,113 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"SERVER_VAD, false", "SEMANTIC_VAD, true"})
+    void stopsVadFromSettingsWithoutLosingEdits(TurnDetection detection, boolean keyboard) throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var stage = onFxThread(Stage::new);
+        var instructions = "Synthetic settings draft.";
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), new FakeSpeaker().playback(),
+                        stage.focusedProperty());
+                stage.setWidth(760);
+                stage.setHeight(520);
+                var dialog = openSettings(stage);
+                assertFalse(dialog.lookup("#settings-listening").isVisible());
+                this.<TurnDetection>combo(dialog, "#settings-turn-detection").setValue(detection);
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                stage.requestFocus();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.opened();
+            socket.created();
+            socket.textWrite.complete(socket);
+            var defaults = SessionSettings.DEFAULT;
+            socket.updated(new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                    defaults.instructions(), detection), null);
+            awaitOnFxThread(() -> stage.isFocused() && "Start listening".equals(micStatus(stage)),
+                    "VAD microphone was unavailable");
+            onFxThread(() -> {
+                ((Button) stage.getScene().lookup("#mic-button")).fire();
+                return null;
+            });
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 2 && micStatus(stage).startsWith("Listening"),
+                    "Synthetic VAD capture did not start");
+
+            var dialog = onFxThread(() -> {
+                var settings = openSettings(stage);
+                var scene = stage.getScene();
+                assertTrue(settings.lookup("#settings-listening").isVisible());
+                assertTrue(settings.lookup("#settings-recording-ring").isVisible());
+                assertEquals(micStatus(stage), ((Label) settings.lookup("#settings-listening-status")).getText());
+                ((TextArea) settings.lookup("#settings-instructions")).setText(instructions);
+                // Changing the draft must not hide controls for the effective VAD session.
+                this.<TurnDetection>combo(settings, "#settings-turn-detection").setValue(TurnDetection.MANUAL);
+                var stop = (Button) settings.lookup("#settings-stop-listening");
+                assertTrue(stop.isVisible());
+                assertFalse(stop.isDisabled());
+                assertTrue(settings.lookup("#apply-settings").isDisabled());
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                var stopBounds = stop.localToScene(stop.getBoundsInLocal());
+                assertTrue(stopBounds.getMinY() >= 0 && stopBounds.getMaxY() <= scene.getHeight());
+                var robot = new Robot();
+                if (keyboard) {
+                    stop.requestFocus();
+                    assertSame(stop, scene.getFocusOwner());
+                    robot.keyType(KeyCode.SPACE);
+                } else {
+                    var bounds = stop.localToScreen(stop.getBoundsInLocal());
+                    robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
+                    robot.mouseClick(MouseButton.PRIMARY);
+                }
+                return settings;
+            });
+            awaitOnFxThread(() -> microphone.closes.get() == 1
+                            && socket.writes.getLast().contains("input_audio_buffer.clear"),
+                    "Stop listening did not release the microphone and clear buffered audio");
+            socket.text("""
+                    {"type":"input_audio_buffer.cleared"}
+                    """, true);
+            awaitOnFxThread(() -> !dialog.lookup("#apply-settings").isDisabled(), "Settings did not become editable");
+            onFxThread(() -> {
+                assertSame(dialog, stage.getScene().lookup("#settings-dialog"));
+                assertFalse(dialog.lookup("#settings-listening").isVisible());
+                assertEquals(instructions, ((TextArea) dialog.lookup("#settings-instructions")).getText());
+                assertEquals(TurnDetection.MANUAL, combo(dialog, "#settings-turn-detection").getValue());
+                if (keyboard) {
+                    assertSame(dialog.lookup("#cancel-settings"), stage.getScene().getFocusOwner());
+                }
+                assertEquals(List.of(socket), transport.attempts);
+                assertEquals(0, socket.closeWrites);
+                assertTrue(socket.writes.stream().noneMatch(write -> write.contains("input_audio_buffer.commit")));
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                assertSession(stage, "Applying settings…", "Disconnect", false);
+                return null;
+            });
+            var update = new ObjectMapper().readTree(socket.writes.getLast());
+            assertEquals(instructions, update.at("/session/instructions").textValue());
+            assertTrue(update.at("/session/audio/input/turn_detection").isNull());
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
     @Test
     void keepsTheSelectedRoleWhenThePresetPromptIsEdited() throws Exception {
         onFxThread(() -> {
             var saved = new ArrayList<SessionSettings>();
             var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
             loader.setController(new SessionSettingsController(
-                    new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add, () -> {}));
+                    new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add, () -> {}, () -> {}));
             Region dialog = loader.load();
 
             var preset = this.<Preset>combo(dialog, "#settings-preset");

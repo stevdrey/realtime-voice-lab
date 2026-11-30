@@ -6,6 +6,7 @@
 <?import javafx.scene.control.TextArea?>
 <?import javafx.scene.layout.GridPane?>
 <?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
 <?import javafx.scene.layout.VBox?>
 
 <VBox fx:id="dialog" id="settings-dialog" xmlns="http://javafx.com/javafx/27" xmlns:fx="http://javafx.com/fxml/1"
@@ -35,8 +36,14 @@
     <Label fx:id="reconnectHelp" id="settings-reconnect-help" styleClass="caption" wrapText="true"/>
     <Label fx:id="error" text="Session settings are unavailable. Close this dialog and try again."
            styleClass="settings-error" wrapText="true" visible="false"/>
+    <HBox fx:id="listeningControls" id="settings-listening" alignment="CENTER_LEFT" spacing="8"
+          visible="false" managed="false">
+        <Region fx:id="recordingRing" id="settings-recording-ring" styleClass="settings-recording-ring"/>
+        <Label fx:id="listeningStatus" id="settings-listening-status" wrapText="true" minWidth="0" HBox.hgrow="ALWAYS"/>
+        <Button fx:id="stopListeningButton" id="settings-stop-listening" text="Stop listening" styleClass="text-action"/>
+    </HBox>
     <HBox spacing="8" alignment="CENTER_RIGHT">
-        <Button id="cancel-settings" text="Cancel" onAction="#cancel" styleClass="text-action"/>
+        <Button fx:id="cancelButton" id="cancel-settings" text="Cancel" onAction="#cancel" styleClass="text-action"/>
         <Button fx:id="applyButton" id="apply-settings" defaultButton="true" onAction="#apply"
                 styleClass="text-action"/>
     </HBox>

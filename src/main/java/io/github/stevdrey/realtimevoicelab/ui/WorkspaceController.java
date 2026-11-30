@@ -291,7 +291,7 @@ public final class WorkspaceController {
         settingsButton.setOnAction(event -> showSettings());
         installMicControls();
         themeProfilesController.attach(themeButton, root, sceneRoot, themeProfiles, theme, session,
-                this::stopListeningFromTheme);
+                this::stopListening);
         connectButton.setTooltip(connectTooltip);
         connectButton.setOnAction(event -> {
             switch (renderedState) {
@@ -474,7 +474,7 @@ public final class WorkspaceController {
                     }
                     renderSession();
                     return applied;
-                }, this::closeSettings);
+                }, this::closeSettings, this::stopListening);
         loader.setController(controller);
         try {
             Node dialog = loader.load();
@@ -487,6 +487,7 @@ public final class WorkspaceController {
         settingsOverlay.setVisible(true);
         root.setDisable(true);
         controller.requestFocus();
+        renderSession();
     }
 
     private void closeSettings() {
@@ -622,7 +623,7 @@ public final class WorkspaceController {
         renderSession();
     }
 
-    private void stopListeningFromTheme() {
+    private void stopListening() {
         session.stopListening();
         renderSession();
     }
@@ -936,6 +937,9 @@ public final class WorkspaceController {
             case BACKLOG -> "Audio upload fell behind. Listening stopped.";
         });
         themeProfilesController.renderRecording(recording, listening, micStatus.getText());
+        if (settingsDialog != null) {
+            settingsDialog.renderListening(listening, recording, micStatus.getText());
+        }
     }
 
     private void sendText() {

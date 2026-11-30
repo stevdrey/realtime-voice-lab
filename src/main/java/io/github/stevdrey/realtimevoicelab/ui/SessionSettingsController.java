@@ -21,6 +21,8 @@ import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 public final class SessionSettingsController {
@@ -28,6 +30,7 @@ public final class SessionSettingsController {
     private final boolean connected;
     private final Predicate<SessionSettings> apply;
     private final Runnable close;
+    private final Runnable stopListening;
     private final SimpleBooleanProperty canEdit = new SimpleBooleanProperty();
     private final SimpleBooleanProperty voiceLocked = new SimpleBooleanProperty();
     private Mode unrestrictedMode;
@@ -44,12 +47,19 @@ public final class SessionSettingsController {
     @FXML private Label reconnectHelp;
     @FXML private Label error;
     @FXML private Button applyButton;
+    @FXML private Button cancelButton;
+    @FXML private HBox listeningControls;
+    @FXML private Region recordingRing;
+    @FXML private Label listeningStatus;
+    @FXML private Button stopListeningButton;
 
-    SessionSettingsController(SettingsView settings, boolean connected, Predicate<SessionSettings> apply, Runnable close) {
+    SessionSettingsController(SettingsView settings, boolean connected, Predicate<SessionSettings> apply,
+                              Runnable close, Runnable stopListening) {
         this.settings = settings;
         this.connected = connected;
         this.apply = apply;
         this.close = close;
+        this.stopListening = stopListening;
         refresh(settings);
     }
 
@@ -64,6 +74,15 @@ public final class SessionSettingsController {
 
     void requestFocus() {
         preset.requestFocus();
+    }
+
+    void renderListening(boolean listening, boolean recording, String status) {
+        if (!listening && stopListeningButton.isFocused()) {
+            cancelButton.requestFocus();
+        }
+        listeningControls.setVisible(listening);
+        recordingRing.setVisible(recording);
+        listeningStatus.setText(listening ? status : "");
     }
 
     @FXML
@@ -138,6 +157,9 @@ public final class SessionSettingsController {
             }
         });
         error.managedProperty().bind(error.visibleProperty());
+        listeningControls.managedProperty().bind(listeningControls.visibleProperty());
+        recordingRing.managedProperty().bind(recordingRing.visibleProperty());
+        stopListeningButton.setOnAction(event -> stopListening.run());
     }
 
     private void showToolPresets(Preset selected, ToolPreset preferred) {

@@ -245,10 +245,12 @@ env -u OPENAI_API_KEY ./gradlew --offline --no-daemon test \
 env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
 ```
 
-The initial focused run passed 225 tests. The Settings follow-up ran `env -u OPENAI_API_KEY ./gradlew --offline --no-daemon test --tests '*RealtimeVoiceLabAppTest'` and passed all 68 JavaFX tests. The final clean build passed all 438 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.
+The initial focused run passed 225 tests. The first Settings follow-up ran `env -u OPENAI_API_KEY ./gradlew --offline --no-daemon test --tests '*RealtimeVoiceLabAppTest'` and passed all 68 JavaFX tests. The final clean build passed all 440 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.
 
 The fake transport exercises a role switch during response generation and another while an FX tool batch is queued. It checks cancellation, close ordering, isolation from late events, and no counter, theme or layout mutation from queued work. After an explicit reconnect, the new role declares its selected preset and rejects a function from the previous preset. The fake speaker verifies that a role switch stops playback and discards buffered frames.
 
 The headless JavaFX journey opens **Settings** during a streaming reply. It closes the dialog after selecting a different role and checks that the original session continues. It then confirms **Switch and disconnect**, observes the draft and conversation clear, and uses **Connect** to open Restricted Interviewer with tools disabled. Native window-manager behavior, physical audio and live Realtime are outside this offline verification.
 
 The Settings regressions stream synthetic audio before and after dismissing the in-window dialog with Escape. They verify that focus returns to **Settings**, that the same microphone keeps listening, and that confirming the switch stops capture without committing partial audio. They also verify that **Apply** becomes available when a response finishes with Settings open, and that a pending settings update blocks reopening until the acknowledged values are available.
+
+The **Stop listening** regressions exercise Server VAD with the mouse and Semantic VAD with the keyboard at the minimum window size. They check that Settings shows the active capture, stops the microphone and clears buffered audio, and keeps the same dialog and pending edits. After the fake socket acknowledges the clear, **Apply** sends the edited instructions and turn detection on the existing connection.
