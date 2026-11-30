@@ -84,6 +84,7 @@ public final class WorkspaceController {
     private static final PseudoClass CONNECTED = PseudoClass.getPseudoClass("connected");
     private static final PseudoClass ERROR = PseudoClass.getPseudoClass("session-error");
     private static final PseudoClass DISCONNECT = PseudoClass.getPseudoClass("disconnect");
+    private static final PseudoClass STORY_ACTION = PseudoClass.getPseudoClass("story-action");
     private static final PseudoClass RECORDING = PseudoClass.getPseudoClass("recording");
     private static final PseudoClass WAITING_FOR_SPEAKER = PseudoClass.getPseudoClass("waiting-for-speaker");
     private static final PseudoClass NARROW = PseudoClass.getPseudoClass("narrow");
@@ -729,6 +730,8 @@ public final class WorkspaceController {
             case CLOSING -> "Disconnecting…";
         };
         connectButton.setAccessibleText(action);
+        connectButton.setText(comic ? action : "");
+        connectButton.pseudoClassStateChanged(STORY_ACTION, comic);
         connectTooltip.setText(action);
         connectButton.setDisable(state == RealtimeSession.State.CLOSING);
         connectButton.pseudoClassStateChanged(DISCONNECT, state == RealtimeSession.State.READY);

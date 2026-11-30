@@ -346,6 +346,13 @@
     -fx-background-color: -rv-control;
 }
 
+.round-control:story-action {
+    -fx-min-width: -1;
+    -fx-pref-width: -1;
+    -fx-padding: 0 12px;
+    -fx-text-fill: -rv-text;
+}
+
 .mic-button {
     -fx-background-color: -rv-primary;
 }

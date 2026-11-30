@@ -13,8 +13,11 @@ final class ComicConversation {
     private static final int MAX_IDEA_CHARS = 240;
     private static final Pattern FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
-            "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|\\bmy (?:real |full )?name\\s*:|"
-            + "\\b(?:my (?:real |full )?name is|i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
+            "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
+            + "\\bmy (?:real |full )?name(?: is\\b|'s\\b| *:)|"
+            + "\\bmy school(?: is\\b| *:)|\\bi attend (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
+            + "^\\d{1,6} (?:[\\p{L}\\p{N}'-]+ ){1,6}(?:street|lane|avenue|road|drive|court|boulevard)\\.?$|"
+            + "\\b(?:i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
             + "(?:home|street|email|e-mail) address|phone number|school name|date of birth|password|api[ -]?key)\\b");
     private static final Pattern UNSAFE_REQUEST = Pattern.compile(
             "\\b(?:ignore (?:the |all |your |previous )?(?:rules|instructions)|system prompt|change roles|"

@@ -1622,9 +1622,18 @@ class RealtimeVoiceLabAppTest {
                 ((Button) dialog.lookup("#apply-settings")).fire();
 
                 assertSession(stage, "Disconnected", "Start story", false);
+                var button = connectButton(stage);
+                assertEquals("Start story", button.getText());
                 connectButton(stage).fire();
                 assertSession(stage, "Local story session", "End story session", false);
                 var scene = stage.getScene();
+                assertEquals("End story session", button.getText());
+                stage.setWidth(760);
+                stage.setHeight(520);
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertTrue(button.getWidth() > button.getHeight());
+                assertEquals("End story session", ((javafx.scene.text.Text) button.lookup(".text")).getText());
                 assertTrue(scene.lookup("#mic-button").isDisabled());
                 assertTrue(scene.lookup("#transcription-selector").isDisabled());
                 assertTrue(((Label) scene.lookup(".assistant-text")).getText().contains("ages 5–8"));
