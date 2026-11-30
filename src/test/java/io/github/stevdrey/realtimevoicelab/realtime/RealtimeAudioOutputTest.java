@@ -34,7 +34,7 @@ class RealtimeAudioOutputTest {
     private final ObjectMapper json = new ObjectMapper();
 
     private enum PlaybackExit {
-        STOP, DISCONNECT, CLOSE
+        STOP, DISCONNECT, SWITCH_ROLE, CLOSE
     }
 
     @Test
@@ -137,6 +137,8 @@ class RealtimeAudioOutputTest {
                 switch (exit) {
                     case STOP -> session.cancelTurn();
                     case DISCONNECT -> session.disconnect();
+                    case SWITCH_ROLE -> assertTrue(session.configure(SessionSettings.restrictedInterviewer(
+                            SessionSettings.Model.MINI, SessionSettings.Voice.MARIN), RealtimeSession.State.READY));
                     case CLOSE -> session.close();
                 }
                 socket.text(audio("response-1", pcm), true);

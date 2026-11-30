@@ -1,9 +1,9 @@
 package io.github.stevdrey.realtimevoicelab.ui;
 
+import java.util.Arrays;
 import java.util.function.Predicate;
 
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.SettingsView;
-import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
@@ -24,7 +24,6 @@ public final class SessionSettingsController {
     private final SettingsView settings;
     private final boolean connected;
     private final Predicate<SessionSettings> apply;
-    private RoleDefinition selectedRole;
     private Mode unrestrictedMode;
     private ToolPreset unrestrictedTools;
 
@@ -34,7 +33,6 @@ public final class SessionSettingsController {
     @FXML private ComboBox<TurnDetection> turnDetection;
     @FXML private ComboBox<Preset> preset;
     @FXML private ComboBox<ToolPreset> toolPreset;
-    @FXML private Label role;
     @FXML private TextArea instructions;
     @FXML private Label reconnectHelp;
     @FXML private Label error;
@@ -50,7 +48,6 @@ public final class SessionSettingsController {
     @FXML
     private void initialize() {
         var current = settings.values();
-        selectRole(current.role());
         model.getItems().setAll(Model.values());
         model.setValue(current.model());
         model.setDisable(connected);
@@ -64,71 +61,59 @@ public final class SessionSettingsController {
         turnDetection.getItems().setAll(TurnDetection.values());
         turnDetection.setValue(current.turnDetection());
         turnDetection.disableProperty().bind(mode.valueProperty().isEqualTo(Mode.TEXT));
-        toolPreset.getItems().setAll(ToolPreset.DEMO_COUNTER, ToolPreset.TOY_WORKSPACE);
-        if (current.restrictedInterviewer()) {
-            toolPreset.getItems().add(ToolPreset.NONE);
-        }
-        toolPreset.setValue(current.toolPreset());
         preset.getItems().setAll(Preset.values());
-        if (connected && !current.restrictedInterviewer()) {
-            preset.getItems().remove(Preset.RESTRICTED_INTERVIEWER);
-        }
+        preset.setValue(preset.getItems().stream().filter(option -> option.role() == current.role()).findFirst()
+                .orElseThrow());
+        showToolPresets(preset.getValue(), current.toolPreset());
         instructions.setText(current.instructions());
         instructions.setTextFormatter(TextInputLimit.formatter(SessionSettings.MAX_INSTRUCTION_CHARS));
-        for (var option : preset.getItems()) {
-            if (option.role() == selectedRole && option.instructions().equals(current.instructions())) {
-                preset.setValue(option);
-                break;
-            }
-        }
         var restricted = preset.valueProperty().isEqualTo(Preset.RESTRICTED_INTERVIEWER);
-        preset.setDisable(connected && current.restrictedInterviewer());
+        var changingRole = Bindings.createBooleanBinding(
+                () -> preset.getValue().role() != current.role(), preset.valueProperty());
         mode.disableProperty().bind(restricted);
-        toolPreset.disableProperty().bind(Bindings.createBooleanBinding(() -> connected || restricted.get(), restricted));
+        toolPreset.disableProperty().bind(connected ? restricted.or(changingRole.not()) : restricted);
         instructions.editableProperty().bind(restricted.not());
         preset.valueProperty().addListener((observable, previous, selected) -> {
             if (selected == Preset.RESTRICTED_INTERVIEWER) {
                 unrestrictedMode = mode.getValue();
                 unrestrictedTools = toolPreset.getValue();
                 mode.setValue(Mode.TEXT);
-                toolPreset.getItems().add(ToolPreset.NONE);
-                toolPreset.setValue(ToolPreset.NONE);
             } else if (previous == Preset.RESTRICTED_INTERVIEWER) {
                 mode.setValue(unrestrictedMode);
-                toolPreset.setValue(unrestrictedTools);
-                toolPreset.getItems().remove(ToolPreset.NONE);
             }
-            if (selected != null) {
-                selectRole(selected.role());
-                instructions.setText(selected.instructions());
-            }
+            var preferred = selected.role() == current.role() && connected ? current.toolPreset()
+                    : previous == Preset.RESTRICTED_INTERVIEWER ? unrestrictedTools : toolPreset.getValue();
+            showToolPresets(selected, preferred);
+            instructions.setText(selected.role() == current.role() ? current.instructions() : selected.instructions());
         });
-        instructions.textProperty().addListener((observable, previous, edited) -> {
-            var selected = preset.getValue();
-            if (selected != null && selected != Preset.RESTRICTED_INTERVIEWER
-                    && !selected.instructions().equals(edited)) {
-                preset.setValue(null);
-            }
-        });
-        applyButton.setText(connected ? "Apply" : "Save");
         var defaultHelp = connected
                 ? settings.voiceLocked()
                     ? "Disconnect and reconnect to change the model, voice, or tool preset."
                     : "Disconnect and reconnect to change the model or tool preset."
                 : "Saved settings apply when you connect.";
+        var help = Bindings.when(restricted)
+                .then("Restricted Interviewer uses text, fixed instructions, and no tools.")
+                .otherwise(defaultHelp);
         if (connected) {
-            defaultHelp += " Select Restricted Interviewer while disconnected.";
+            applyButton.textProperty().bind(Bindings.when(changingRole).then("Switch and disconnect").otherwise("Apply"));
+            if (!settings.canEdit()) {
+                applyButton.disableProperty().bind(changingRole.not());
+            }
+            reconnectHelp.textProperty().bind(Bindings.when(changingRole)
+                    .then("Switching ends the current session and clears the conversation. Click Connect to start again.")
+                    .otherwise(help));
+        } else {
+            applyButton.setText("Save");
+            reconnectHelp.textProperty().bind(help);
         }
-        reconnectHelp.textProperty().bind(Bindings.when(restricted)
-                .then(connected ? "Disconnect to leave Restricted Interviewer."
-                        : "Restricted Interviewer uses text, fixed instructions, and no tools.")
-                .otherwise(defaultHelp));
         error.managedProperty().bind(error.visibleProperty());
     }
 
-    private void selectRole(RoleDefinition selected) {
-        selectedRole = selected;
-        role.setText(selected.toString());
+    private void showToolPresets(Preset selected, ToolPreset preferred) {
+        var allowed = selected.role().toolPresets();
+        var options = Arrays.stream(ToolPreset.values()).filter(allowed::contains).toList();
+        toolPreset.getItems().setAll(options);
+        toolPreset.setValue(options.contains(preferred) ? preferred : options.getFirst());
     }
 
     @FXML
@@ -136,7 +121,7 @@ public final class SessionSettingsController {
         var requested = preset.getValue() == Preset.RESTRICTED_INTERVIEWER
                 ? SessionSettings.restrictedInterviewer(model.getValue(), voice.getValue())
                 : new SessionSettings(model.getValue(), voice.getValue(), mode.getValue(),
-                        instructions.getText(), turnDetection.getValue(), toolPreset.getValue(), selectedRole);
+                        instructions.getText(), turnDetection.getValue(), toolPreset.getValue(), preset.getValue().role());
         if (apply.test(requested)) {
             dialog.close();
         } else {

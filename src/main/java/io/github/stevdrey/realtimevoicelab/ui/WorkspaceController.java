@@ -456,7 +456,7 @@ public final class WorkspaceController {
 
     private void showSettings() {
         var workspace = session.workspace();
-        if (!workspace.settings().canEdit() || settingsDialog != null) {
+        if (!canOpenSettings(workspace) || settingsDialog != null) {
             return;
         }
         var state = workspace.status().state();
@@ -468,6 +468,9 @@ public final class WorkspaceController {
         loader.setController(new SessionSettingsController(dialog, workspace.settings(),
                 state == RealtimeSession.State.READY, requested -> {
                     boolean applied = session.configure(requested, state);
+                    if (applied && requested.role() != workspace.settings().values().role()) {
+                        composer.clear();
+                    }
                     renderSession();
                     return applied;
                 }));
@@ -483,6 +486,10 @@ public final class WorkspaceController {
         settingsDialog = dialog;
         settingsDialogState = state;
         dialog.show();
+    }
+
+    private boolean canOpenSettings(RealtimeSession.Workspace workspace) {
+        return workspace.settings().canEdit() || workspace.status().state() == RealtimeSession.State.READY;
     }
 
     void watchFocus(ObservableBooleanValue windowFocus) {
@@ -714,8 +721,8 @@ public final class WorkspaceController {
             transcriptionBeforeRestricted = null;
         }
         transcriptionSelector.setDisable(!disconnected || restricted);
-        settingsButton.setDisable(!settings.canEdit());
-        settingsTooltip.setText(settings.canEdit() ? "Settings" : "Settings (unavailable while busy)");
+        settingsButton.setDisable(!canOpenSettings(workspace));
+        settingsTooltip.setText(canOpenSettings(workspace) ? "Settings" : "Settings (unavailable while busy)");
         if (settingsDialog != null && state != settingsDialogState) {
             // The dialog reflects the state it opened in, so a session change closes it.
             settingsDialog.close();

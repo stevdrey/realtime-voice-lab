@@ -64,8 +64,7 @@ class RealtimeSettingsTest {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var socket = ready(session);
             var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT,
-                    Preset.ENGLISH_COACH.instructions(), TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER,
-                    Preset.ENGLISH_COACH.role());
+                    "Synthetic updated instructions.");
             socket.text("""
                     {"type":"response.output_audio.done","response_id":"cancelled-before-audio","item_id":"item",
                      "output_index":0,"content_index":0}
@@ -89,16 +88,23 @@ class RealtimeSettingsTest {
             assertTrue(session.workspace().settings().applying());
             write.complete(socket);
             assertEquals(requested, session.workspace().settings().values());
-            assertEquals(RoleDefinition.ENGLISH_COACH, session.workspace().settings().values().role());
+            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
             assertFalse(session.workspace().settings().applying());
             assertTrue(session.workspace().canSend());
             assertFalse(session.workspace().microphone().canStart());
         }
     }
 
-    @Test
-    void appliesARoleOnlyChangeLocallyWhileIdle() throws Exception {
-        try (var session = new RealtimeSession(transport, () -> {})) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void closesTheProviderSessionForARoleOnlyChangeEvenWithTheSamePrompt(boolean closeTimesOut) {
+        var deadlines = new ArrayList<CompletableFuture<Void>>();
+        try (var session = new RealtimeSession(transport, () -> {}, Duration.ofSeconds(15), Duration.ofSeconds(3),
+                () -> 0, nanos -> {
+                    var deadline = new CompletableFuture<Void>();
+                    deadlines.add(deadline);
+                    return deadline;
+                })) {
             var socket = ready(session);
             int writes = socket.writes.size();
             var coach = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), DEFAULT.mode(), DEFAULT.instructions(),
@@ -106,19 +112,25 @@ class RealtimeSettingsTest {
 
             assertTrue(session.configure(coach, State.READY));
             assertEquals(writes, socket.writes.size());
-            assertFalse(session.workspace().settings().applying());
+            assertEquals(State.CLOSING, session.status().state());
+            assertEquals(DEFAULT, session.workspace().settings().values());
+            assertFalse(session.workspace().canSend());
+            assertEquals(1, socket.closeWrites);
+            if (closeTimesOut) {
+                deadlines.getLast().completeExceptionally(new IOException("Synthetic close deadline"));
+            } else {
+                socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+            }
+            assertEquals(closeTimesOut, socket.aborted);
+            assertEquals(State.DISCONNECTED, session.status().state());
+            assertTrue(session.inspectedEvents().isEmpty());
+            assertEquals(1, transport.attempts.size());
             assertEquals("english-coach", session.workspace().settings().values().role().id());
-            assertTrue(session.workspace().canSend());
-
-            assertTrue(session.configure(DEFAULT, State.READY));
-            assertEquals(writes, socket.writes.size());
-            assertEquals(RoleDefinition.FREE_CONVERSATION, session.workspace().settings().values().role());
-            assertTrue(session.workspace().canSend());
         }
     }
 
     @Test
-    void storesTextModeVadPreferenceAndRoleWithoutAnUpdateAndAcknowledgesEffectiveAudioChanges() throws Exception {
+    void storesTextModeVadPreferenceWithoutAnUpdateAndAcknowledgesEffectiveAudioChanges() throws Exception {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var freeText = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), Mode.TEXT, DEFAULT.instructions(),
                     TurnDetection.MANUAL, DEFAULT.toolPreset(), RoleDefinition.FREE_CONVERSATION);
@@ -130,7 +142,7 @@ class RealtimeSettingsTest {
             int writes = socket.writes.size();
 
             var coachText = new SessionSettings(freeText.model(), freeText.voice(), Mode.TEXT, freeText.instructions(),
-                    TurnDetection.SERVER_VAD, freeText.toolPreset(), RoleDefinition.ENGLISH_COACH);
+                    TurnDetection.SERVER_VAD, freeText.toolPreset(), freeText.role());
             assertTrue(session.configure(coachText, State.READY));
             assertEquals(writes, socket.writes.size());
             assertEquals(coachText, session.workspace().settings().values());
@@ -218,8 +230,7 @@ class RealtimeSettingsTest {
         try (var session = new RealtimeSession(transport, () -> {})) {
             var socket = ready(session);
             var requested = new SessionSettings(Model.MINI, Voice.CEDAR, Mode.TEXT,
-                    Preset.ENGLISH_COACH.instructions(), TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER,
-                    Preset.ENGLISH_COACH.role());
+                    "Synthetic updated instructions.");
             var write = new CompletableFuture<WebSocket>();
             socket.nextTurnWrite = write;
             assertTrue(session.configure(requested, State.READY));

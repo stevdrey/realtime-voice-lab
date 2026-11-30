@@ -1031,8 +1031,10 @@ class RealtimeVoiceLabAppTest {
     void editsSessionSettingsAndShowsOnlyAcknowledgedChangesInTheWorkspace() throws Exception {
         var transport = new FakeTransport();
         var stage = onFxThread(Stage::new);
-        var saved = new SessionSettings(Model.STANDARD, Voice.CEDAR, Mode.TEXT, "Synthetic coaching instructions.");
-        var applied = new SessionSettings(Model.STANDARD, Voice.MARIN, Mode.AUDIO, Preset.FREE_CONVERSATION.instructions());
+        var saved = new SessionSettings(Model.STANDARD, Voice.CEDAR, Mode.TEXT, "Synthetic coaching instructions.",
+                TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER, Preset.ENGLISH_COACH.role());
+        var applied = new SessionSettings(Model.STANDARD, Voice.MARIN, Mode.AUDIO, Preset.ENGLISH_COACH.instructions(),
+                TurnDetection.MANUAL, ToolPreset.DEMO_COUNTER, Preset.ENGLISH_COACH.role());
         var transcription = TranscriptionModel.REALTIME_WHISPER;
         try {
             onFxThread(() -> {
@@ -1047,7 +1049,7 @@ class RealtimeVoiceLabAppTest {
                 var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
                 assertEquals(Preset.ENGLISH_COACH.instructions(), instructions.getText());
                 instructions.setText(saved.instructions());
-                assertNull(combo(dialog, "#settings-preset").getValue());
+                assertEquals(Preset.ENGLISH_COACH, combo(dialog, "#settings-preset").getValue());
                 this.<Model>combo(dialog, "#settings-model").setValue(saved.model());
                 this.<Mode>combo(dialog, "#settings-mode").setValue(saved.mode());
                 this.<Voice>combo(dialog, "#settings-voice").setValue(saved.voice());
@@ -1077,7 +1079,7 @@ class RealtimeVoiceLabAppTest {
                 assertFalse(combo(dialog, "#settings-voice").isDisabled());
                 this.<Voice>combo(dialog, "#settings-voice").setValue(applied.voice());
                 this.<Mode>combo(dialog, "#settings-mode").setValue(applied.mode());
-                this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.FREE_CONVERSATION);
+                ((TextArea) dialog.getScene().lookup("#settings-instructions")).setText(applied.instructions());
                 ((Button) dialog.getScene().lookup("#apply-settings")).fire();
                 assertSession(stage, "Applying settings…", "Disconnect", false);
                 assertEquals("Text", ((Label) stage.getScene().lookup("#session-mode")).getText());
@@ -1156,8 +1158,7 @@ class RealtimeVoiceLabAppTest {
                 preset.setValue(Preset.ENGLISH_COACH);
                 var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
                 instructions.setText(Preset.FREE_CONVERSATION.instructions());
-                assertNull(preset.getValue());
-                assertEquals("English Coach", ((Label) dialog.getScene().lookup("#settings-role")).getText());
+                assertEquals(Preset.ENGLISH_COACH, preset.getValue());
                 ((Button) dialog.getScene().lookup("#apply-settings")).fire();
 
                 var selection = saved.getFirst();
@@ -1231,7 +1232,7 @@ class RealtimeVoiceLabAppTest {
                 assertTrue(scene.lookup("#mic-button").isDisabled());
                 assertEquals("Restricted Interviewer", ((Label) scene.lookup("#session-mode")).getText());
                 var dialog = openSettings(stage);
-                assertTrue(combo(dialog, "#settings-preset").isDisabled());
+                assertFalse(combo(dialog, "#settings-preset").isDisabled());
                 dialog.close();
 
                 var composer = (TextField) scene.lookup("#text-composer");
@@ -1251,6 +1252,86 @@ class RealtimeVoiceLabAppTest {
             });
             var item = new ObjectMapper().readTree(socket.writes.getLast()).path("item");
             assertEquals("clarify: Could you repeat the question?", item.at("/content/0/text").textValue());
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void confirmsARoleSwitchDuringAStreamingReplyAndRequiresExplicitConnect() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
+                connectButton(stage).fire();
+                return null;
+            });
+            var oldSocket = transport.attempts.getFirst();
+            oldSocket.ready();
+            onFxThread(() -> {
+                var composer = (TextField) stage.getScene().lookup("#text-composer");
+                composer.setText("Synthetic turn.");
+                ((Button) stage.getScene().lookup("#send-text")).fire();
+                composer.setText("Synthetic unsent draft.");
+                return null;
+            });
+            oldSocket.text("""
+                    {"type":"conversation.item.added","item":{"id":"rvl-1","type":"message","role":"user"}}
+                    """, true);
+            oldSocket.text("""
+                    {"type":"response.created","response":{"id":"reply","metadata":{"rvl_turn":"rvl-1"}}}
+                    """, true);
+            oldSocket.text("""
+                    {"type":"response.output_text.delta","response_id":"reply","item_id":"assistant",
+                     "output_index":0,"content_index":0,"delta":"Synthetic partial reply."}
+                    """, true);
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                assertEquals("Synthetic partial reply.", ((Label) scene.lookup(".assistant-text")).getText());
+                var dialog = openSettings(stage);
+                var apply = (Button) dialog.getScene().lookup("#apply-settings");
+                assertTrue(apply.isDisabled());
+                var role = this.<Preset>combo(dialog, "#settings-preset");
+                role.setValue(Preset.RESTRICTED_INTERVIEWER);
+                assertEquals(List.of(ToolPreset.NONE), this.<ToolPreset>combo(dialog, "#settings-tool-preset").getItems());
+                assertEquals("Switch and disconnect", apply.getText());
+                assertFalse(apply.isDisabled());
+                dialog.close();
+                assertEquals(0, oldSocket.closeWrites);
+
+                dialog = openSettings(stage);
+                assertEquals(Preset.FREE_CONVERSATION, combo(dialog, "#settings-preset").getValue());
+                this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
+                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                assertSession(stage, "Disconnecting…", "Disconnecting…", true);
+                assertEquals("", ((TextField) scene.lookup("#text-composer")).getText());
+                assertEquals(1, transport.attempts.size());
+                return null;
+            });
+            oldSocket.peerClose(1000, "");
+            onFxThread(() -> {
+                assertSession(stage, "Disconnected", "Connect", false);
+                assertTrue(stage.getScene().getRoot().lookupAll(".conversation-turn").isEmpty());
+                assertEquals(1, transport.attempts.size());
+                connectButton(stage).fire();
+                return null;
+            });
+            var newSocket = transport.attempts.getLast();
+            newSocket.opened();
+            newSocket.created();
+            newSocket.textWrite.complete(newSocket);
+            var requested = new ObjectMapper().readTree(newSocket.writes.getFirst());
+            assertEquals("none", requested.at("/session/tool_choice").textValue());
+            newSocket.updated(SessionSettings.restrictedInterviewer(Model.MINI, Voice.MARIN), null);
+            onFxThread(() -> {
+                assertSession(stage, "Connected", "Disconnect", false);
+                assertEquals("Restricted Interviewer", ((Label) stage.getScene().lookup("#session-mode")).getText());
+                return null;
+            });
         } finally {
             onFxThread(() -> {
                 stage.close();

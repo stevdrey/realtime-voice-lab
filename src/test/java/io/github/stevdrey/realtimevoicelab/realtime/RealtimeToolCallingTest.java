@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
 import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
+import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.Batch;
@@ -414,7 +415,7 @@ class RealtimeToolCallingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"cancel", "disconnect", "reconnect-other-role", "reconnect-same-role", "timeout"})
+    @ValueSource(strings = {"cancel", "disconnect", "switch-role", "reconnect-other-role", "reconnect-same-role", "timeout"})
     void queuedWorkspaceBatchCannotMutateAfterItLosesItsTurn(String ending) throws Exception {
         var defaults = SessionSettings.DEFAULT;
         var coach = new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
@@ -432,6 +433,17 @@ class RealtimeToolCallingTest {
         switch (ending) {
             case "cancel" -> session.cancelTurn();
             case "disconnect" -> session.disconnect();
+            case "switch-role" -> {
+                assertTrue(session.configure(SessionSettings.DEFAULT, State.READY));
+                assertEquals(State.CLOSING, session.status().state());
+                oldSocket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+                assertEquals(State.DISCONNECTED, session.status().state());
+                assertEquals(SessionSettings.DEFAULT, session.workspace().settings().values());
+                assertTrue(session.workspace().turns().isEmpty());
+                session.connectSelected(TranscriptionModel.OFF);
+                socket = transport.attempts.getLast();
+                socket.ready();
+            }
             case "reconnect-other-role", "reconnect-same-role" -> {
                 var next = "reconnect-same-role".equals(ending) ? coach : SessionSettings.DEFAULT;
                 openSession(next);
@@ -460,6 +472,56 @@ class RealtimeToolCallingTest {
         } else {
             assertTrue(session.workspace().canSend());
         }
+    }
+
+    @Test
+    void switchesDuringAnActiveResponseAndRejectsTheOldRoleToolsAfterReconnect() throws Exception {
+        connectWorkspace();
+        var key = startTurn("seed");
+        socket.text(done("seed", "completed", key, call("seed_counter", "incrementCounter", "{\"delta\":5}")), true);
+        workspaceTasks.removeFirst().run();
+        acknowledge(lastWrite());
+        key = requestKey(lastWrite());
+        responseCreated("seed_followup", key);
+        socket.text(done("seed_followup", "completed", key, message("Synthetic confirmation.")), true);
+        assertEquals(5, session.workspace().toy().counter());
+
+        key = startTurn("old");
+        var oldSocket = socket;
+        var defaults = SessionSettings.DEFAULT;
+        var coach = new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                RoleDefinition.ENGLISH_COACH.instructions(), defaults.turnDetection(), ToolPreset.DEMO_COUNTER,
+                RoleDefinition.ENGLISH_COACH);
+        int attempts = transport.attempts.size();
+        assertTrue(session.configure(coach, State.READY));
+        assertEquals(State.CLOSING, session.status().state());
+        assertEquals("response.cancel", lastWrite().path("type").textValue());
+        assertFalse(session.sendText("Synthetic input while closing."));
+        session.connectSelected(TranscriptionModel.OFF);
+        assertEquals(attempts, transport.attempts.size());
+        var late = done("old", "completed", key, call("late_counter", "incrementCounter", "{\"delta\":9}"));
+        oldSocket.text(late, true);
+        assertTrue(workspaceTasks.isEmpty());
+        oldSocket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+        assertEquals(State.DISCONNECTED, session.status().state());
+        assertTrue(session.workspace().turns().isEmpty());
+        assertTrue(session.inspectedEvents().isEmpty());
+        assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
+
+        session.connectSelected(TranscriptionModel.OFF);
+        socket = transport.attempts.getLast();
+        socket.opened();
+        socket.created();
+        socket.textWrite.complete(socket);
+        assertEquals(ToolPreset.DEMO_COUNTER, new LocalTools().confirmedPreset(lastWrite().path("session")));
+        socket.updated(coach, null);
+        oldSocket.text(late, true);
+        assertTrue(session.workspace().turns().isEmpty());
+        var next = startTurn("new");
+        socket.text(done("new", "completed", next, call("wrong_role_tool", "incrementCounter", "{\"delta\":9}")), true);
+        assertOutput(lastWrite(), "wrong_role_tool", "{\"ok\":false,\"error\":\"unknown_tool\"}");
+        assertTrue(workspaceTasks.isEmpty());
+        assertEquals(ToyWorkspace.DEFAULT, session.workspace().toy());
     }
 
     @ParameterizedTest
