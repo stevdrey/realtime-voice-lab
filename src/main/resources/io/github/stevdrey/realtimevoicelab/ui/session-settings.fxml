@@ -49,7 +49,7 @@
     <HBox spacing="8" alignment="CENTER_RIGHT">
         <Button fx:id="stopTurnButton" id="settings-stop-turn" text="Cancel turn" styleClass="text-action"
                 visible="false" managed="false"/>
-        <Button fx:id="cancelButton" id="cancel-settings" text="Cancel" onAction="#cancel" styleClass="text-action"/>
+        <Button fx:id="cancelButton" id="cancel-settings" text="Close" onAction="#cancel" styleClass="text-action"/>
         <Button fx:id="applyButton" id="apply-settings" defaultButton="true" onAction="#apply"
                 styleClass="text-action"/>
     </HBox>

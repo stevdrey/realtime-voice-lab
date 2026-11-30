@@ -245,7 +245,7 @@ env -u OPENAI_API_KEY ./gradlew --offline --no-daemon test \
 env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
 ```
 
-After the review fixes, the focused run passed 231 tests, including all 71 JavaFX tests in `RealtimeVoiceLabAppTest`. The final clean build passed all 441 tests on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.
+At `b17aa00`, the focused run passed 231 tests and the clean build passed 441. With the deferred-focus and audio overlap regressions, the focused run passed 234 tests and the clean build passed 444 on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.
 
 The fake transport exercises a role switch during response generation and another while an FX tool batch is queued. It checks cancellation, close ordering, isolation from late events, and no counter, theme or layout mutation from queued work. After an explicit reconnect, the new role declares its selected preset and rejects a function from the previous preset. The fake speaker verifies that a role switch stops playback and discards buffered frames.
 
@@ -254,3 +254,7 @@ The headless JavaFX journey opens **Settings** during a streaming reply. It clos
 The Settings regressions stream synthetic audio before and after dismissing the in-window dialog with Escape. They verify that focus returns to **Settings**, that the same microphone keeps listening, and that confirming the switch stops capture without committing partial audio. They also verify that **Apply** becomes available when a response finishes with Settings open, and that a pending settings update blocks reopening until the acknowledged values are available.
 
 The **Stop listening** regressions exercise Server VAD with the mouse and Semantic VAD with the keyboard at the minimum window size. They check that Settings shows the active capture, stops the microphone and clears buffered audio, and keeps the same dialog and pending edits. After the fake socket acknowledges the clear, **Apply** sends the edited instructions and turn detection on the existing connection.
+
+The deferred-focus regression holds the socket close open after a role switch. Settings regains focus when the operator leaves it unassigned, and the event filter keeps focus and its entered text when the operator moves there during disconnect.
+
+At 760 × 520 with the largest supported typography and spacing, the audio overlap regression clicks **Stop** and **Stop listening** in both orders while audio plays and VAD captures. It verifies that each action leaves the other stream active, that the dialog and its draft remain intact, and that **Apply** becomes available after the fake socket acknowledges cleanup on the same connection.

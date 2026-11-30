@@ -1383,6 +1383,155 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stopsVadAndPlaybackIndependentlyFromSettingsAtMinimumSize(boolean stopListeningFirst,
+                                                                  @TempDir Path directory) throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var speaker = new FakeSpeaker();
+        var store = new ThemeProfileStore(directory);
+        var theme = largestTheme();
+        store.save("largest", theme);
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), speaker.playback(),
+                        stage.focusedProperty(), store);
+                stage.setWidth(760);
+                stage.setHeight(520);
+                themeButton(stage, "#theme-button").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> themeProfile(stage).getItems().contains("largest"), "Profile did not load");
+            onFxThread(() -> {
+                themeProfile(stage).getEditor().setText("largest");
+                themeButton(stage, "#theme-load").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> themeStatus(stage).startsWith("Loaded"), "Largest theme was not applied");
+            onFxThread(() -> {
+                themeButton(stage, "#theme-close").fire();
+                var dialog = openSettings(stage);
+                this.<TurnDetection>combo(dialog, "#settings-turn-detection").setValue(TurnDetection.SERVER_VAD);
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                stage.requestFocus();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.opened();
+            socket.created();
+            socket.textWrite.complete(socket);
+            var defaults = SessionSettings.DEFAULT;
+            socket.updated(new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                    defaults.instructions(), TurnDetection.SERVER_VAD), null);
+            awaitOnFxThread(() -> stage.isFocused() && "Start listening".equals(micStatus(stage)),
+                    "VAD microphone was unavailable");
+            onFxThread(() -> {
+                ((Button) stage.getScene().lookup("#mic-button")).fire();
+                return null;
+            });
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 2, "Initial audio did not reach the socket");
+            for (var type : List.of("speech_started", "speech_stopped", "committed")) {
+                socket.text("{\"type\":\"input_audio_buffer." + type + "\",\"item_id\":\"input-1\"}", true);
+            }
+            var request = new ObjectMapper().readTree(socket.writes.getLast());
+            assertEquals("response.create", request.path("type").asText());
+            socket.text("""
+                    {"type":"response.created","response":{"id":"reply-1","metadata":%s}}
+                    """.formatted(request.at("/response/metadata")), true);
+            var pcm = microphone.block(1);
+            sendVoiceChunk(socket, 1, pcm);
+            awaitOnFxThread(() -> !speaker.devices.isEmpty() && speaker.devices.getFirst().written().length == pcm.length
+                    && micStatus(stage).contains("Speaking"), "The voice reply did not reach the speaker");
+            var device = speaker.devices.getFirst();
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 4, "VAD stopped uploading during playback");
+
+            var dialog = onFxThread(() -> {
+                var settings = openSettings(stage);
+                var scene = stage.getScene();
+                assertEquals(760, stage.getWidth());
+                assertEquals(520, stage.getHeight());
+                assertEquals("Close", ((Button) settings.lookup("#cancel-settings")).getText());
+                var stop = (Button) settings.lookup("#settings-stop-turn");
+                assertEquals("Stop", stop.getText());
+                assertEquals("Stop playback", stop.getAccessibleText());
+                ((TextArea) settings.lookup("#settings-instructions")).setText("Synthetic unsaved instructions.");
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                for (var control : List.of(stop, (Button) settings.lookup("#settings-stop-listening"))) {
+                    assertTrue(control.isVisible() && !control.isDisabled());
+                    assertEquals(theme.typography().body(), control.getFont().getSize());
+                    var bounds = control.localToScene(control.getBoundsInLocal());
+                    assertTrue(bounds.getMinX() >= 0 && bounds.getMaxX() <= scene.getWidth());
+                    assertTrue(bounds.getMinY() >= 0 && bounds.getMaxY() <= scene.getHeight());
+                }
+                clickWithRobot(stopListeningFirst ? settings.lookup("#settings-stop-listening") : stop);
+                return settings;
+            });
+            if (stopListeningFirst) {
+                awaitOnFxThread(() -> microphone.closes.get() == 1
+                                && socket.writes.getLast().contains("input_audio_buffer.clear"),
+                        "Stop listening did not clear buffered audio");
+                socket.text("""
+                        {"type":"input_audio_buffer.cleared"}
+                        """, true);
+                device.playBufferedFrames();
+                sendVoiceChunk(socket, 1, pcm);
+                awaitOnFxThread(() -> device.written().length == 2 * pcm.length, "Stop listening interrupted playback");
+                onFxThread(() -> {
+                    assertTrue(dialog.lookup("#settings-stop-turn").isVisible());
+                    clickWithRobot(dialog.lookup("#settings-stop-turn"));
+                    return null;
+                });
+            }
+            awaitOnFxThread(() -> device.closed && device.flushed
+                            && socket.writes.stream().anyMatch(write -> write.contains("\"type\":\"response.cancel\"")),
+                    "Stop did not release the speaker and cancel the response");
+            if (!stopListeningFirst) {
+                assertEquals(0, microphone.closes.get());
+                microphone.queueBlocks(5);
+                awaitOnFxThread(() -> socket.writes.getLast().contains("input_audio_buffer.append"),
+                        "Stop playback interrupted VAD input");
+                onFxThread(() -> {
+                    assertTrue(dialog.lookup("#settings-listening").isVisible());
+                    clickWithRobot(dialog.lookup("#settings-stop-listening"));
+                    return null;
+                });
+                awaitOnFxThread(() -> microphone.closes.get() == 1
+                                && socket.writes.getLast().contains("input_audio_buffer.clear"),
+                        "Stop listening did not clear buffered audio after playback stopped");
+                socket.text("""
+                        {"type":"input_audio_buffer.cleared"}
+                        """, true);
+            }
+            socket.text("""
+                    {"type":"response.done","response":{"id":"reply-1","status":"cancelled","output":[]}}
+                    """, true);
+            awaitOnFxThread(() -> socket.writes.getLast().contains("conversation.item.truncate"),
+                    "Stopped playback was not truncated");
+            socket.truncated("assistant-1", 0);
+            awaitOnFxThread(() -> !dialog.lookup("#apply-settings").isDisabled(),
+                    "Settings did not become editable after audio cleanup");
+            onFxThread(() -> {
+                assertSame(dialog, stage.getScene().lookup("#settings-dialog"));
+                assertEquals("Synthetic unsaved instructions.", ((TextArea) dialog.lookup("#settings-instructions")).getText());
+                assertSession(stage, "Connected", "Disconnect", true);
+                assertEquals(List.of(socket), transport.attempts);
+                assertEquals(0, socket.closeWrites);
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
     @Test
     void keepsTheSelectedRoleWhenThePresetPromptIsEdited() throws Exception {
         onFxThread(() -> {
@@ -1538,8 +1687,9 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
-    @Test
-    void confirmsARoleSwitchDuringAStreamingReplyAndRequiresExplicitConnect() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void confirmsARoleSwitchDuringAStreamingReplyAndRequiresExplicitConnect(boolean operatorMovesFocus) throws Exception {
         var transport = new FakeTransport();
         var stage = onFxThread(Stage::new);
         try {
@@ -1587,6 +1737,14 @@ class RealtimeVoiceLabAppTest {
                 this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
                 ((Button) dialog.lookup("#apply-settings")).fire();
                 assertSession(stage, "Disconnecting…", "Disconnecting…", true);
+                assertNull(scene.lookup("#settings-dialog"));
+                if (operatorMovesFocus) {
+                    var filter = (TextField) scene.lookup("#event-filter");
+                    assertFalse(filter.isDisabled());
+                    filter.requestFocus();
+                    assertSame(filter, scene.getFocusOwner());
+                    filter.appendText("response");
+                }
                 assertEquals("", ((TextField) scene.lookup("#text-composer")).getText());
                 assertEquals(1, transport.attempts.size());
                 return null;
@@ -1594,7 +1752,12 @@ class RealtimeVoiceLabAppTest {
             oldSocket.peerClose(1000, "");
             onFxThread(() -> {
                 assertSession(stage, "Disconnected", "Connect", false);
-                assertSame(stage.getScene().lookup("#settings-button"), stage.getScene().getFocusOwner());
+                var scene = stage.getScene();
+                assertSame(scene.lookup(operatorMovesFocus ? "#event-filter" : "#settings-button"),
+                        scene.getFocusOwner());
+                if (operatorMovesFocus) {
+                    assertEquals("response", ((TextField) scene.lookup("#event-filter")).getText());
+                }
                 assertTrue(stage.getScene().getRoot().lookupAll(".conversation-turn").isEmpty());
                 assertEquals(1, transport.attempts.size());
                 connectButton(stage).fire();

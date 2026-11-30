@@ -497,9 +497,9 @@ public final class WorkspaceController {
         settingsOverlay.getChildren().clear();
         root.setDisable(false);
         // A switch or apply can leave Settings disabled. Keep keyboard focus on an enabled control.
-        var target = Stream.of(settingsButton, connectButton, composer).filter(node -> !node.isDisabled())
+        var target = Stream.<Node>of(settingsButton, connectButton, composer).filter(node -> !node.isDisabled())
                 .findFirst();
-        target.ifPresent(Node::requestFocus);
+        target.orElse(sceneRoot).requestFocus();
         restoreSettingsFocus = target.isEmpty();
     }
 
@@ -747,8 +747,11 @@ public final class WorkspaceController {
         settingsTooltip.setText(settingsAvailable ? "Settings" : "Settings (unavailable while busy)");
         if (restoreSettingsFocus && settingsAvailable && settingsDialog == null) {
             restoreSettingsFocus = false;
-            // Settings was closed while every return target was disabled, such as during a role switch.
-            settingsButton.requestFocus();
+            var owner = sceneRoot.getScene().getFocusOwner();
+            // The scene root holds focus until a return target is enabled or the operator chooses a control.
+            if (owner == null || owner == sceneRoot || owner.isDisabled() || !owner.isVisible()) {
+                settingsButton.requestFocus();
+            }
         }
         if (settingsDialog != null && (state != settingsDialogState || !settingsDialog.refresh(settings))) {
             closeSettings();
