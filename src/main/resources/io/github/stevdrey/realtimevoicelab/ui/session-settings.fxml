@@ -8,8 +8,9 @@
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.VBox?>
 
-<VBox xmlns="http://javafx.com/javafx/27" xmlns:fx="http://javafx.com/fxml/1"
-      styleClass="workspace, settings-dialog" prefWidth="460">
+<VBox fx:id="dialog" id="settings-dialog" xmlns="http://javafx.com/javafx/27" xmlns:fx="http://javafx.com/fxml/1"
+      styleClass="workspace, settings-dialog" prefWidth="460" maxWidth="-Infinity" maxHeight="-Infinity">
+    <Label text="Session Settings" styleClass="dialog-title"/>
     <GridPane hgap="12" vgap="8">
         <Label text="Model" labelFor="${model}"/>
         <ComboBox fx:id="model" id="settings-model" GridPane.columnIndex="1"/>
@@ -29,13 +30,13 @@
     <Label text="Push to talk uses hold and release. Server VAD and Semantic VAD listen after you click the microphone."
            styleClass="caption" wrapText="true"/>
     <Label text="Instructions" labelFor="${instructions}"/>
-    <TextArea fx:id="instructions" id="settings-instructions" wrapText="true" prefRowCount="5"
+    <TextArea fx:id="instructions" id="settings-instructions" wrapText="true" prefRowCount="4" minHeight="0"
               accessibleHelp="Up to 4,000 characters" VBox.vgrow="ALWAYS"/>
     <Label fx:id="reconnectHelp" id="settings-reconnect-help" styleClass="caption" wrapText="true"/>
     <Label fx:id="error" text="Session settings are unavailable. Close this dialog and try again."
            styleClass="settings-error" wrapText="true" visible="false"/>
     <HBox spacing="8" alignment="CENTER_RIGHT">
-        <Button text="Cancel" cancelButton="true" onAction="#cancel" styleClass="text-action"/>
+        <Button id="cancel-settings" text="Cancel" onAction="#cancel" styleClass="text-action"/>
         <Button fx:id="applyButton" id="apply-settings" defaultButton="true" onAction="#apply"
                 styleClass="text-action"/>
     </HBox>

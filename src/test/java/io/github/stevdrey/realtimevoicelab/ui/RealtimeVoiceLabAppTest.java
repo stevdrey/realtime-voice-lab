@@ -98,6 +98,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -133,15 +134,12 @@ class RealtimeVoiceLabAppTest {
         try {
             onFxThread(() -> {
                 new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), speaker.playback(), focused);
-                ((Button) stage.getScene().lookup("#settings-button")).fire();
-                var dialog = Window.getWindows().stream()
-                        .filter(window -> window instanceof Stage child && child.getOwner() == stage)
-                        .findFirst().orElseThrow();
+                var dialog = openSettings(stage);
                 @SuppressWarnings("unchecked")
-                var detection = (ComboBox<TurnDetection>) dialog.getScene().lookup("#settings-turn-detection");
+                var detection = (ComboBox<TurnDetection>) dialog.lookup("#settings-turn-detection");
                 assertEquals(TurnDetection.MANUAL, detection.getValue());
                 detection.setValue(TurnDetection.SEMANTIC_VAD);
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 connectButton(stage).fire();
                 return null;
             });
@@ -436,7 +434,7 @@ class RealtimeVoiceLabAppTest {
                         new FakeSpeaker().playback(), stage.focusedProperty(), store);
                 var settings = openSettings(stage);
                 this.<ToolPreset>combo(settings, "#settings-tool-preset").setValue(ToolPreset.TOY_WORKSPACE);
-                ((Button) settings.getScene().lookup("#apply-settings")).fire();
+                ((Button) settings.lookup("#apply-settings")).fire();
                 stage.setWidth(stage.getMinWidth());
                 stage.setHeight(stage.getMinHeight());
                 themeButton(stage, "#theme-button").fire();
@@ -595,14 +593,11 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), speaker.playback(),
                         stage.focusedProperty(), store);
-                ((Button) stage.getScene().lookup("#settings-button")).fire();
-                var settings = Window.getWindows().stream()
-                        .filter(window -> window instanceof Stage child && child.getOwner() == stage)
-                        .findFirst().orElseThrow();
+                var settings = openSettings(stage);
                 @SuppressWarnings("unchecked")
-                var detection = (ComboBox<TurnDetection>) settings.getScene().lookup("#settings-turn-detection");
+                var detection = (ComboBox<TurnDetection>) settings.lookup("#settings-turn-detection");
                 detection.setValue(TurnDetection.SERVER_VAD);
-                ((Button) settings.getScene().lookup("#apply-settings")).fire();
+                ((Button) settings.lookup("#apply-settings")).fire();
                 connectButton(stage).fire();
                 stage.requestFocus();
                 return null;
@@ -729,7 +724,7 @@ class RealtimeVoiceLabAppTest {
                         stage.focusedProperty(), new ThemeProfileStore(directory));
                 var settings = openSettings(stage);
                 this.<TurnDetection>combo(settings, "#settings-turn-detection").setValue(detection);
-                ((Button) settings.getScene().lookup("#apply-settings")).fire();
+                ((Button) settings.lookup("#apply-settings")).fire();
                 connectButton(stage).fire();
                 stage.requestFocus();
                 return null;
@@ -1040,21 +1035,21 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 new RealtimeVoiceLabApp().start(stage, transport);
                 var dialog = openSettings(stage);
-                var root = (Region) dialog.getScene().getRoot();
+                var root = dialog;
                 root.applyCss();
                 assertEquals(Color.web("#151923"), root.getBackground().getFills().getFirst().getFill());
                 assertEquals(Model.MINI, combo(dialog, "#settings-model").getValue());
                 assertEquals(Preset.FREE_CONVERSATION, combo(dialog, "#settings-preset").getValue());
                 this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.ENGLISH_COACH);
-                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
+                var instructions = (TextArea) dialog.lookup("#settings-instructions");
                 assertEquals(Preset.ENGLISH_COACH.instructions(), instructions.getText());
                 instructions.setText(saved.instructions());
                 assertEquals(Preset.ENGLISH_COACH, combo(dialog, "#settings-preset").getValue());
                 this.<Model>combo(dialog, "#settings-model").setValue(saved.model());
                 this.<Mode>combo(dialog, "#settings-mode").setValue(saved.mode());
                 this.<Voice>combo(dialog, "#settings-voice").setValue(saved.voice());
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
-                assertFalse(dialog.isShowing());
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                assertNull(dialog.getScene());
                 assertTrue(transport.attempts.isEmpty());
                 assertEquals(Model.STANDARD, combo(stage, "#model-selector").getValue());
                 this.<TranscriptionModel>combo(stage, "#transcription-selector").setValue(transcription);
@@ -1079,9 +1074,13 @@ class RealtimeVoiceLabAppTest {
                 assertFalse(combo(dialog, "#settings-voice").isDisabled());
                 this.<Voice>combo(dialog, "#settings-voice").setValue(applied.voice());
                 this.<Mode>combo(dialog, "#settings-mode").setValue(applied.mode());
-                ((TextArea) dialog.getScene().lookup("#settings-instructions")).setText(applied.instructions());
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((TextArea) dialog.lookup("#settings-instructions")).setText(applied.instructions());
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 assertSession(stage, "Applying settings…", "Disconnect", false);
+                var settingsButton = (Button) stage.getScene().lookup("#settings-button");
+                assertTrue(settingsButton.isDisabled());
+                settingsButton.fire();
+                assertNull(stage.getScene().lookup("#settings-dialog"));
                 assertEquals("Text", ((Label) stage.getScene().lookup("#session-mode")).getText());
                 assertTrue(stage.getScene().lookup("#mic-button").isDisabled());
                 return null;
@@ -1092,6 +1091,11 @@ class RealtimeVoiceLabAppTest {
                 assertSession(stage, "Connected", "Disconnect", false);
                 assertEquals("Audio", ((Label) stage.getScene().lookup("#session-mode")).getText());
                 assertFalse(stage.getScene().lookup("#mic-button").isDisabled());
+                var dialog = openSettings(stage);
+                this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.FREE_CONVERSATION);
+                assertEquals(applied.mode(), combo(dialog, "#settings-mode").getValue());
+                assertEquals(applied.voice(), combo(dialog, "#settings-voice").getValue());
+                cancelSettings(dialog);
                 return null;
             });
             socket.text("""
@@ -1102,10 +1106,10 @@ class RealtimeVoiceLabAppTest {
                 var dialog = openSettings(stage);
                 assertTrue(combo(dialog, "#settings-model").isDisabled());
                 assertTrue(combo(dialog, "#settings-voice").isDisabled());
-                var help = (Label) dialog.getScene().lookup("#settings-reconnect-help");
+                var help = (Label) dialog.lookup("#settings-reconnect-help");
                 assertTrue(help.getText().contains("reconnect to change the model, voice, or tool preset"));
-                ((TextArea) dialog.getScene().lookup("#settings-instructions")).setText("Synthetic rejected instructions.");
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((TextArea) dialog.lookup("#settings-instructions")).setText("Synthetic rejected instructions.");
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 return null;
             });
             socket.text("""
@@ -1123,18 +1127,146 @@ class RealtimeVoiceLabAppTest {
                 var dialog = openSettings(stage);
                 assertFalse(combo(dialog, "#settings-model").isDisabled());
                 assertFalse(combo(dialog, "#settings-voice").isDisabled());
-                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
+                var instructions = (TextArea) dialog.lookup("#settings-instructions");
                 assertEquals(applied.instructions(), instructions.getText());
                 instructions.setText("a".repeat(SessionSettings.MAX_INSTRUCTION_CHARS - 10));
                 instructions.end();
                 instructions.replaceSelection("b".repeat(20));
                 assertEquals(SessionSettings.MAX_INSTRUCTION_CHARS, instructions.getLength());
                 assertEquals(SessionSettings.MAX_INSTRUCTION_CHARS, instructions.getCaretPosition());
+                root.applyCss();
+                root.layout();
+                var bounds = dialog.localToScene(dialog.getBoundsInLocal());
+                assertTrue(bounds.getMinY() >= 0);
+                assertTrue(bounds.getMaxY() <= root.getHeight());
+                assertTrue(connectButton(stage).isDisabled());
+                cancelSettings(dialog);
+                assertFalse(connectButton(stage).isDisabled());
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void enablesSameRoleApplyWhenAStreamingReplyFinishesWithSettingsOpen() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
                 connectButton(stage).fire();
                 return null;
             });
-            awaitOnFxThread(() -> Window.getWindows().stream().noneMatch(window -> window instanceof Stage dialog
-                    && "Session Settings".equals(dialog.getTitle())), "A session change did not close the settings dialog");
+            var socket = transport.attempts.getFirst();
+            socket.ready();
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                ((TextField) scene.lookup("#text-composer")).setText("Synthetic turn.");
+                ((Button) scene.lookup("#send-text")).fire();
+                return null;
+            });
+            socket.text("""
+                    {"type":"conversation.item.added","item":{"id":"rvl-1","type":"message","role":"user"}}
+                    """, true);
+            socket.text("""
+                    {"type":"response.created","response":{"id":"reply","metadata":{"rvl_turn":"rvl-1"}}}
+                    """, true);
+            var dialog = onFxThread(() -> {
+                var settings = openSettings(stage);
+                assertTrue(settings.lookup("#apply-settings").isDisabled());
+                ((TextArea) settings.lookup("#settings-instructions")).setText("Synthetic edited instructions.");
+                return settings;
+            });
+            socket.text("""
+                    {"type":"response.done","response":{"id":"reply","status":"completed","output":[]}}
+                    """, true);
+            onFxThread(() -> {
+                assertSame(dialog, stage.getScene().lookup("#settings-dialog"));
+                var apply = (Button) dialog.lookup("#apply-settings");
+                assertFalse(apply.isDisabled());
+                apply.fire();
+                assertSession(stage, "Applying settings…", "Disconnect", false);
+                return null;
+            });
+            var update = new ObjectMapper().readTree(socket.writes.getLast());
+            assertEquals("Synthetic edited instructions.", update.at("/session/instructions").textValue());
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void keepsVadListeningUntilTheOperatorConfirmsANewRole() throws Exception {
+        var transport = new FakeTransport();
+        var microphone = new FakeMicrophone();
+        var speaker = new FakeSpeaker();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport, microphone.microphone(), speaker.playback(),
+                        stage.focusedProperty());
+                var dialog = openSettings(stage);
+                this.<TurnDetection>combo(dialog, "#settings-turn-detection").setValue(TurnDetection.SERVER_VAD);
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                stage.requestFocus();
+                return null;
+            });
+            var socket = transport.attempts.getFirst();
+            socket.opened();
+            socket.created();
+            socket.textWrite.complete(socket);
+            var defaults = SessionSettings.DEFAULT;
+            socket.updated(new SessionSettings(defaults.model(), defaults.voice(), defaults.mode(),
+                    defaults.instructions(), TurnDetection.SERVER_VAD), null);
+            awaitOnFxThread(stage::isFocused, "The workspace did not get focus");
+            onFxThread(() -> {
+                ((Button) stage.getScene().lookup("#mic-button")).fire();
+                return null;
+            });
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 2 && micStatus(stage).startsWith("Listening"),
+                    "VAD did not send its first synthetic audio batch");
+
+            onFxThread(() -> {
+                var dialog = openSettings(stage);
+                assertSame(stage, dialog.getScene().getWindow());
+                assertTrue(stage.isFocused());
+                this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
+                new Robot().keyType(KeyCode.ESCAPE);
+                return null;
+            });
+            awaitOnFxThread(() -> stage.getScene().lookup("#settings-dialog") == null, "Escape did not dismiss Settings");
+            onFxThread(() -> {
+                assertSame(stage.getScene().lookup("#settings-button"), stage.getScene().getFocusOwner());
+                assertTrue(stage.isFocused());
+                assertTrue(micStatus(stage).startsWith("Listening"));
+                return null;
+            });
+            microphone.queueBlocks(5);
+            awaitOnFxThread(() -> socket.writes.size() == 3, "Capture did not continue after cancelling Settings");
+            assertEquals(1, microphone.opens.get());
+            assertEquals(0, microphone.closes.get());
+
+            onFxThread(() -> {
+                var dialog = openSettings(stage);
+                assertEquals(Preset.FREE_CONVERSATION, combo(dialog, "#settings-preset").getValue());
+                this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                assertSession(stage, "Disconnecting…", "Disconnecting…", true);
+                return null;
+            });
+            awaitOnFxThread(() -> microphone.closes.get() == 1, "Confirmed switch did not stop capture");
+            assertTrue(socket.writes.stream().noneMatch(write -> write.contains("input_audio_buffer.commit")));
+            assertEquals(1, socket.closeWrites);
         } finally {
             onFxThread(() -> {
                 stage.close();
@@ -1147,27 +1279,22 @@ class RealtimeVoiceLabAppTest {
     void keepsTheSelectedRoleWhenThePresetPromptIsEdited() throws Exception {
         onFxThread(() -> {
             var saved = new ArrayList<SessionSettings>();
-            var dialog = new Stage();
-            try {
-                var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
-                loader.setController(new SessionSettingsController(dialog,
-                        new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add));
-                dialog.setScene(new Scene(loader.load()));
+            var loader = new FXMLLoader(getClass().getResource("session-settings.fxml"));
+            loader.setController(new SessionSettingsController(
+                    new SettingsView(SessionSettings.DEFAULT, true, false, false), false, saved::add, () -> {}));
+            Region dialog = loader.load();
 
-                var preset = this.<Preset>combo(dialog, "#settings-preset");
-                preset.setValue(Preset.ENGLISH_COACH);
-                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
-                instructions.setText(Preset.FREE_CONVERSATION.instructions());
-                assertEquals(Preset.ENGLISH_COACH, preset.getValue());
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+            var preset = this.<Preset>combo(dialog, "#settings-preset");
+            preset.setValue(Preset.ENGLISH_COACH);
+            var instructions = (TextArea) dialog.lookup("#settings-instructions");
+            instructions.setText(Preset.FREE_CONVERSATION.instructions());
+            assertEquals(Preset.ENGLISH_COACH, preset.getValue());
+            ((Button) dialog.lookup("#apply-settings")).fire();
 
-                var selection = saved.getFirst();
-                assertEquals(Preset.ENGLISH_COACH.role(), selection.role());
-                assertEquals(Preset.FREE_CONVERSATION.instructions(), selection.instructions());
-                assertEquals(ToolPreset.DEMO_COUNTER, selection.toolPreset());
-            } finally {
-                dialog.close();
-            }
+            var selection = saved.getFirst();
+            assertEquals(Preset.ENGLISH_COACH.role(), selection.role());
+            assertEquals(Preset.FREE_CONVERSATION.instructions(), selection.instructions());
+            assertEquals(ToolPreset.DEMO_COUNTER, selection.toolPreset());
             return null;
         });
     }
@@ -1192,14 +1319,14 @@ class RealtimeVoiceLabAppTest {
                 assertEquals(Mode.AUDIO, combo(dialog, "#settings-mode").getValue());
                 preset.setValue(Preset.RESTRICTED_INTERVIEWER);
                 var mode = combo(dialog, "#settings-mode");
-                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
+                var instructions = (TextArea) dialog.lookup("#settings-instructions");
                 assertEquals(Mode.TEXT, mode.getValue());
                 assertTrue(mode.isDisabled());
                 assertTrue(tools.isDisabled());
                 assertFalse(instructions.isEditable());
                 assertEquals(interview.instructions(), instructions.getText());
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
-                assertFalse(dialog.isShowing());
+                ((Button) dialog.lookup("#apply-settings")).fire();
+                assertNull(dialog.getScene());
                 assertTrue(transport.attempts.isEmpty());
                 var transcription = combo(stage, "#transcription-selector");
                 assertTrue(transcription.isDisabled());
@@ -1209,13 +1336,13 @@ class RealtimeVoiceLabAppTest {
                 this.<Preset>combo(leave, "#settings-preset").setValue(Preset.FREE_CONVERSATION);
                 assertEquals(Mode.AUDIO, combo(leave, "#settings-mode").getValue());
                 assertEquals(ToolPreset.DEMO_COUNTER, combo(leave, "#settings-tool-preset").getValue());
-                ((Button) leave.getScene().lookup("#apply-settings")).fire();
+                ((Button) leave.lookup("#apply-settings")).fire();
                 assertFalse(transcription.isDisabled());
                 assertEquals(TranscriptionModel.TRANSCRIBE, transcription.getValue());
 
                 var reenter = openSettings(stage);
                 this.<Preset>combo(reenter, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
-                ((Button) reenter.getScene().lookup("#apply-settings")).fire();
+                ((Button) reenter.lookup("#apply-settings")).fire();
                 assertEquals(TranscriptionModel.OFF, transcription.getValue());
                 connectButton(stage).fire();
                 return null;
@@ -1233,7 +1360,7 @@ class RealtimeVoiceLabAppTest {
                 assertEquals("Restricted Interviewer", ((Label) scene.lookup("#session-mode")).getText());
                 var dialog = openSettings(stage);
                 assertFalse(combo(dialog, "#settings-preset").isDisabled());
-                dialog.close();
+                cancelSettings(dialog);
 
                 var composer = (TextField) scene.lookup("#text-composer");
                 var send = (Button) scene.lookup("#send-text");
@@ -1293,20 +1420,20 @@ class RealtimeVoiceLabAppTest {
                 var scene = stage.getScene();
                 assertEquals("Synthetic partial reply.", ((Label) scene.lookup(".assistant-text")).getText());
                 var dialog = openSettings(stage);
-                var apply = (Button) dialog.getScene().lookup("#apply-settings");
+                var apply = (Button) dialog.lookup("#apply-settings");
                 assertTrue(apply.isDisabled());
                 var role = this.<Preset>combo(dialog, "#settings-preset");
                 role.setValue(Preset.RESTRICTED_INTERVIEWER);
                 assertEquals(List.of(ToolPreset.NONE), this.<ToolPreset>combo(dialog, "#settings-tool-preset").getItems());
                 assertEquals("Switch and disconnect", apply.getText());
                 assertFalse(apply.isDisabled());
-                dialog.close();
+                cancelSettings(dialog);
                 assertEquals(0, oldSocket.closeWrites);
 
                 dialog = openSettings(stage);
                 assertEquals(Preset.FREE_CONVERSATION, combo(dialog, "#settings-preset").getValue());
                 this.<Preset>combo(dialog, "#settings-preset").setValue(Preset.RESTRICTED_INTERVIEWER);
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 assertSession(stage, "Disconnecting…", "Disconnecting…", true);
                 assertEquals("", ((TextField) scene.lookup("#text-composer")).getText());
                 assertEquals(1, transport.attempts.size());
@@ -1669,7 +1796,7 @@ class RealtimeVoiceLabAppTest {
             var dialog = openSettings(stage);
             this.<Mode>combo(dialog, "#settings-mode").setValue(Mode.TEXT);
             this.<ToolPreset>combo(dialog, "#settings-tool-preset").setValue(ToolPreset.TOY_WORKSPACE);
-            ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+            ((Button) dialog.lookup("#apply-settings")).fire();
             stage.setWidth(stage.getMinWidth());
             stage.setHeight(stage.getMinHeight());
             connectButton(stage).fire();
@@ -1787,7 +1914,7 @@ class RealtimeVoiceLabAppTest {
                 var dialog = openSettings(stage);
                 assertEquals(ToolPreset.DEMO_COUNTER, combo(dialog, "#settings-tool-preset").getValue());
                 this.<ToolPreset>combo(dialog, "#settings-tool-preset").setValue(ToolPreset.TOY_WORKSPACE);
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 assertTrue(toy.isVisible());
                 assertTrue(toy.isManaged());
                 var counter = (Label) scene.lookup("#toy-counter");
@@ -1808,7 +1935,7 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 var dialog = openSettings(stage);
                 assertTrue(combo(dialog, "#settings-tool-preset").isDisabled());
-                dialog.close();
+                cancelSettings(dialog);
                 stage.getScene().lookup("#mic-button").requestFocus();
                 return null;
             });
@@ -1917,7 +2044,7 @@ class RealtimeVoiceLabAppTest {
         withWindow(stage -> {
             var dialog = openSettings(stage);
             try {
-                var instructions = (TextArea) dialog.getScene().lookup("#settings-instructions");
+                var instructions = (TextArea) dialog.lookup("#settings-instructions");
                 int limit = SessionSettings.MAX_INSTRUCTION_CHARS;
                 var emoji = "\uD83C\uDFAF";
                 var oneUnitLeft = "a".repeat(limit - 1);
@@ -1942,22 +2069,29 @@ class RealtimeVoiceLabAppTest {
                 assertEquals(3, instructions.getCaretPosition());
                 assertEquals(3, instructions.getAnchor());
             } finally {
-                dialog.close();
+                cancelSettings(dialog);
             }
         });
     }
 
-    private Stage openSettings(Stage owner) {
+    private Region openSettings(Stage owner) {
         ((Button) owner.getScene().lookup("#settings-button")).fire();
-        return Window.getWindows().stream()
-                .filter(window -> window instanceof Stage dialog && dialog.getOwner() == owner
-                        && "Session Settings".equals(dialog.getTitle()))
-                .map(Stage.class::cast).findFirst().orElseThrow();
+        var dialog = (Region) owner.getScene().lookup("#settings-dialog");
+        assertNotNull(dialog);
+        return dialog;
+    }
+
+    private void cancelSettings(Region dialog) {
+        ((Button) dialog.lookup("#cancel-settings")).fire();
+    }
+
+    private <T> ComboBox<T> combo(Stage stage, String selector) {
+        return combo(stage.getScene().getRoot(), selector);
     }
 
     @SuppressWarnings("unchecked")
-    private <T> ComboBox<T> combo(Stage stage, String selector) {
-        return (ComboBox<T>) stage.getScene().lookup(selector);
+    private <T> ComboBox<T> combo(Node root, String selector) {
+        return (ComboBox<T>) root.lookup(selector);
     }
 
     @Test
@@ -2830,7 +2964,7 @@ class RealtimeVoiceLabAppTest {
                 stage.show();
                 var dialog = openSettings(stage);
                 this.<ToolPreset>combo(dialog, "#settings-tool-preset").setValue(ToolPreset.TOY_WORKSPACE);
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 connectButton(stage).fire();
                 return workspace;
             });
@@ -3219,7 +3353,7 @@ class RealtimeVoiceLabAppTest {
                         stage.focusedProperty(), new ThemeProfileStore(directory));
                 var dialog = openSettings(stage);
                 this.<TurnDetection>combo(dialog, "#settings-turn-detection").setValue(TurnDetection.SERVER_VAD);
-                ((Button) dialog.getScene().lookup("#apply-settings")).fire();
+                ((Button) dialog.lookup("#apply-settings")).fire();
                 connectButton(stage).fire();
                 stage.requestFocus();
                 return null;

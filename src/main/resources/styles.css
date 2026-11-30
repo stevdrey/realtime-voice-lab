@@ -134,7 +134,7 @@
     -fx-padding: 0 6 0 6;
 }
 
-.theme-overlay {
+.theme-overlay, .settings-overlay {
     -fx-background-color: rgba(0, 0, 0, 0.48);
 }
 

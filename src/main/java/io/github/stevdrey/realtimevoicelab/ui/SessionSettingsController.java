@@ -1,6 +1,7 @@
 package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Predicate;
 
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.SettingsView;
@@ -12,21 +13,27 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
-import javafx.stage.Stage;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.VBox;
 
 public final class SessionSettingsController {
-    private final Stage dialog;
     private final SettingsView settings;
     private final boolean connected;
     private final Predicate<SessionSettings> apply;
+    private final Runnable close;
+    private final SimpleBooleanProperty canEdit = new SimpleBooleanProperty();
+    private final SimpleBooleanProperty voiceLocked = new SimpleBooleanProperty();
     private Mode unrestrictedMode;
     private ToolPreset unrestrictedTools;
 
+    @FXML private VBox dialog;
     @FXML private ComboBox<Model> model;
     @FXML private ComboBox<Voice> voice;
     @FXML private ComboBox<Mode> mode;
@@ -38,11 +45,25 @@ public final class SessionSettingsController {
     @FXML private Label error;
     @FXML private Button applyButton;
 
-    SessionSettingsController(Stage dialog, SettingsView settings, boolean connected, Predicate<SessionSettings> apply) {
-        this.dialog = dialog;
+    SessionSettingsController(SettingsView settings, boolean connected, Predicate<SessionSettings> apply, Runnable close) {
         this.settings = settings;
         this.connected = connected;
         this.apply = apply;
+        this.close = close;
+        refresh(settings);
+    }
+
+    boolean refresh(SettingsView current) {
+        if (current.applying() || !settings.values().equals(current.values())) {
+            return false;
+        }
+        canEdit.set(current.canEdit());
+        voiceLocked.set(current.voiceLocked());
+        return true;
+    }
+
+    void requestFocus() {
+        preset.requestFocus();
     }
 
     @FXML
@@ -53,7 +74,12 @@ public final class SessionSettingsController {
         model.setDisable(connected);
         voice.getItems().setAll(Voice.values());
         voice.setValue(current.voice());
-        voice.setDisable(settings.voiceLocked());
+        voice.disableProperty().bind(voiceLocked);
+        voiceLocked.addListener((observable, previous, locked) -> {
+            if (locked) {
+                voice.setValue(current.voice());
+            }
+        });
         mode.getItems().setAll(Mode.values());
         mode.setValue(current.mode());
         unrestrictedMode = current.restrictedInterviewer() ? SessionSettings.DEFAULT.mode() : current.mode();
@@ -86,19 +112,16 @@ public final class SessionSettingsController {
             showToolPresets(selected, preferred);
             instructions.setText(selected.role() == current.role() ? current.instructions() : selected.instructions());
         });
-        var defaultHelp = connected
-                ? settings.voiceLocked()
-                    ? "Disconnect and reconnect to change the model, voice, or tool preset."
-                    : "Disconnect and reconnect to change the model or tool preset."
-                : "Saved settings apply when you connect.";
+        var defaultHelp = Bindings.when(voiceLocked)
+                .then("Disconnect and reconnect to change the model, voice, or tool preset.")
+                .otherwise(connected ? "Disconnect and reconnect to change the model or tool preset."
+                        : "Saved settings apply when you connect.");
         var help = Bindings.when(restricted)
                 .then("Restricted Interviewer uses text, fixed instructions, and no tools.")
                 .otherwise(defaultHelp);
         if (connected) {
             applyButton.textProperty().bind(Bindings.when(changingRole).then("Switch and disconnect").otherwise("Apply"));
-            if (!settings.canEdit()) {
-                applyButton.disableProperty().bind(changingRole.not());
-            }
+            applyButton.disableProperty().bind(changingRole.not().and(canEdit.not()));
             reconnectHelp.textProperty().bind(Bindings.when(changingRole)
                     .then("Switching ends the current session and clears the conversation. Click Connect to start again.")
                     .otherwise(help));
@@ -106,6 +129,14 @@ public final class SessionSettingsController {
             applyButton.setText("Save");
             reconnectHelp.textProperty().bind(help);
         }
+        dialog.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE) {
+                List.of(model, voice, mode, turnDetection, preset, toolPreset).stream()
+                        .filter(ComboBox::isShowing).findFirst()
+                        .ifPresentOrElse(ComboBox::hide, this::cancel);
+                event.consume();
+            }
+        });
         error.managedProperty().bind(error.visibleProperty());
     }
 
@@ -123,7 +154,7 @@ public final class SessionSettingsController {
                 : new SessionSettings(model.getValue(), voice.getValue(), mode.getValue(),
                         instructions.getText(), turnDetection.getValue(), toolPreset.getValue(), preset.getValue().role());
         if (apply.test(requested)) {
-            dialog.close();
+            close.run();
         } else {
             error.setVisible(true);
         }
@@ -131,6 +162,6 @@ public final class SessionSettingsController {
 
     @FXML
     private void cancel() {
-        dialog.close();
+        close.run();
     }
 }
