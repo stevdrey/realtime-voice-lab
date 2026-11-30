@@ -1600,6 +1600,64 @@ class RealtimeVoiceLabAppTest {
     }
 
     @Test
+    void runsComicCreatorInTheWorkspaceAndClearsTheStoryWhenItEnds() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
+                var dialog = openSettings(stage);
+                var role = this.<Preset>combo(dialog, "#settings-preset");
+                var tools = this.<ToolPreset>combo(dialog, "#settings-tool-preset");
+                tools.setValue(ToolPreset.TOY_WORKSPACE);
+                role.setValue(Preset.COMIC_CREATOR_COACH);
+                assertEquals(Mode.TEXT, combo(dialog, "#settings-mode").getValue());
+                assertEquals(ToolPreset.NONE, tools.getValue());
+                assertTrue(tools.isDisabled());
+                role.setValue(Preset.RESTRICTED_INTERVIEWER);
+                role.setValue(Preset.FREE_CONVERSATION);
+                assertEquals(Mode.AUDIO, combo(dialog, "#settings-mode").getValue());
+                assertEquals(ToolPreset.TOY_WORKSPACE, tools.getValue());
+                role.setValue(Preset.COMIC_CREATOR_COACH);
+                ((Button) dialog.lookup("#apply-settings")).fire();
+
+                assertSession(stage, "Disconnected", "Start story", false);
+                connectButton(stage).fire();
+                assertSession(stage, "Local story session", "End story session", false);
+                var scene = stage.getScene();
+                assertTrue(scene.lookup("#mic-button").isDisabled());
+                assertTrue(scene.lookup("#transcription-selector").isDisabled());
+                assertTrue(((Label) scene.lookup(".assistant-text")).getText().contains("ages 5–8"));
+                var composer = (TextField) scene.lookup("#text-composer");
+                var send = (Button) scene.lookup("#send-text");
+                for (var idea : List.of("1", "A fox", "The moon", "A cracked bridge", "A kite", "Home safely")) {
+                    composer.setText(idea);
+                    send.fire();
+                    assertEquals("", composer.getText());
+                }
+                assertTrue(composer.isDisabled());
+                assertTrue(scene.getRoot().lookupAll(".assistant-text").stream()
+                        .map(Label.class::cast).anyMatch(label -> label.getText().contains("You finished")));
+                connectButton(stage).fire();
+                assertTrue(scene.getRoot().lookupAll(".conversation-turn").isEmpty());
+                assertTrue(transport.attempts.isEmpty());
+                connectButton(stage).fire();
+                assertFalse(composer.isDisabled());
+                assertTrue(((Label) scene.lookup(".assistant-text")).getText().contains("Which story level"));
+                composer.setText("Unsubmitted idea");
+                connectButton(stage).fire();
+                assertEquals("", composer.getText());
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
     void selectsRestrictedInterviewerAndShowsTheLocalRedirect() throws Exception {
         var transport = new FakeTransport();
         var stage = onFxThread(Stage::new);

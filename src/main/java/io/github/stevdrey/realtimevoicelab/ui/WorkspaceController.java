@@ -151,7 +151,7 @@ public final class WorkspaceController {
     private ComboBox<TranscriptionModel> transcriptionSelector;
 
     // Restored when the saved settings leave Restricted Interviewer.
-    private TranscriptionModel transcriptionBeforeRestricted;
+    private TranscriptionModel transcriptionBeforeFixedText;
 
     @FXML
     private Region statusDot;
@@ -702,13 +702,19 @@ public final class WorkspaceController {
         var state = status.state();
         var settings = workspace.settings();
         var mode = settings.values().mode();
+        var role = settings.values().role();
         boolean restricted = settings.values().restrictedInterviewer();
+        boolean fixedText = role.fixedText();
+        boolean comic = role.localConversation();
+        if (comic && renderedState == RealtimeSession.State.READY && state != RealtimeSession.State.READY) {
+            composer.clear();
+        }
         boolean disconnected = state == RealtimeSession.State.DISCONNECTED || state == RealtimeSession.State.ERROR;
         renderedState = state;
         sessionStatus.setText(switch (state) {
             case DISCONNECTED -> "Disconnected";
             case CONNECTING -> "Connecting…";
-            case READY -> settings.applying() ? "Applying settings…" : "Connected";
+            case READY -> comic ? "Local story session" : settings.applying() ? "Applying settings…" : "Connected";
             case CLOSING -> "Disconnecting…";
             case ERROR -> failureText(status.failure());
         });
@@ -717,31 +723,32 @@ public final class WorkspaceController {
         sessionProgress.setVisible(settings.applying() || state == RealtimeSession.State.CONNECTING
                 || state == RealtimeSession.State.CLOSING);
         var action = switch (state) {
-            case DISCONNECTED, ERROR -> "Connect";
+            case DISCONNECTED, ERROR -> comic ? "Start story" : "Connect";
             case CONNECTING -> "Cancel connection";
-            case READY -> "Disconnect";
+            case READY -> comic ? "End story session" : "Disconnect";
             case CLOSING -> "Disconnecting…";
         };
         connectButton.setAccessibleText(action);
         connectTooltip.setText(action);
         connectButton.setDisable(state == RealtimeSession.State.CLOSING);
         connectButton.pseudoClassStateChanged(DISCONNECT, state == RealtimeSession.State.READY);
-        composer.setDisable(state != RealtimeSession.State.READY);
-        composer.setPromptText(restricted ? "start, answer: …, or clarify: …" : "Type a message…");
+        composer.setDisable(state != RealtimeSession.State.READY || comic && !workspace.canSend());
+        composer.setPromptText(comic ? "Type your story response…" :
+                restricted ? "start, answer: …, or clarify: …" : "Type a message…");
         canSendText = workspace.canSend();
         updateSendButton();
         cancelButton.setDisable(!workspace.canCancel());
         modelSelector.setValue(settings.values().model());
-        modelSelector.setDisable(!disconnected);
-        sessionMode.setText(restricted ? SessionSettings.Preset.RESTRICTED_INTERVIEWER.toString() : mode.toString());
-        if (restricted && transcriptionSelector.getValue() != TranscriptionModel.OFF) {
-            transcriptionBeforeRestricted = transcriptionSelector.getValue();
+        modelSelector.setDisable(!disconnected || comic);
+        sessionMode.setText(fixedText ? role.toString() : mode.toString());
+        if (fixedText && transcriptionSelector.getValue() != TranscriptionModel.OFF) {
+            transcriptionBeforeFixedText = transcriptionSelector.getValue();
             transcriptionSelector.setValue(TranscriptionModel.OFF);
-        } else if (!restricted && transcriptionBeforeRestricted != null) {
-            transcriptionSelector.setValue(transcriptionBeforeRestricted);
-            transcriptionBeforeRestricted = null;
+        } else if (!fixedText && transcriptionBeforeFixedText != null) {
+            transcriptionSelector.setValue(transcriptionBeforeFixedText);
+            transcriptionBeforeFixedText = null;
         }
-        transcriptionSelector.setDisable(!disconnected || restricted);
+        transcriptionSelector.setDisable(!disconnected || fixedText);
         boolean settingsAvailable = canOpenSettings(workspace);
         settingsButton.setDisable(!settingsAvailable);
         settingsTooltip.setText(settingsAvailable ? "Settings" : "Settings (unavailable while busy)");
@@ -758,7 +765,7 @@ public final class WorkspaceController {
         }
         boolean vad = settings.values().effectiveTurnDetection().automatic();
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
-        renderConversation(workspace.turns(), mode, vad, restricted);
+        renderConversation(workspace.turns(), mode, vad, restricted, comic);
         renderMetrics(workspace);
         boolean toyAvailable = settings.values().workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE;
         if (toyAvailable) {
@@ -970,12 +977,13 @@ public final class WorkspaceController {
         sendButton.setDisable(!canSendText || composer.getText().isBlank());
     }
 
-    private void renderConversation(List<RealtimeSession.TurnView> turns, Mode mode, boolean vad, boolean restricted) {
+    private void renderConversation(List<RealtimeSession.TurnView> turns, Mode mode, boolean vad,
+                                    boolean restricted, boolean comic) {
         conversationEmpty.setText(renderedState == RealtimeSession.State.READY
                 ? restricted ? "Type start to begin the interview."
                     : mode == Mode.TEXT ? "Send a message."
                         : vad ? "Send a message or start listening." : "Send a message or hold the microphone to talk."
-                : "Connect to start a conversation.");
+                : comic ? "Select Start story to begin a local comic." : "Connect to start a conversation.");
         conversationEmpty.setVisible(turns.isEmpty());
         if (turns.equals(renderedTurns)) {
             return;
@@ -1017,6 +1025,8 @@ public final class WorkspaceController {
             reply.managedProperty().bind(reply.visibleProperty());
             status.managedProperty().bind(status.visibleProperty());
             input.setWrapText(true);
+            input.managedProperty().bind(input.visibleProperty());
+            user.managedProperty().bind(user.visibleProperty());
             user.getStyleClass().add("caption");
             assistant.getStyleClass().add("caption");
             getChildren().addAll(user, input, assistant, reply, status);
@@ -1030,6 +1040,8 @@ public final class WorkspaceController {
                 case PENDING -> "Voice input · Transcribing…";
                 case FAILED -> "Voice input · Transcription unavailable";
             });
+            input.setVisible(!input.getText().isEmpty());
+            user.setVisible(input.isVisible());
             reply.setText(turn.output());
             reply.setVisible(!turn.output().isEmpty());
             assistant.setText(turn.state() == RealtimeSession.TurnState.BLOCKED ? "Local redirect" : "Assistant");

@@ -283,8 +283,9 @@ public final class RealtimeSession implements AutoCloseable {
         var micState = ready ? active.micState : MicState.IDLE;
         var output = ready && hasPendingPlayback(active) ? active.output : null;
         var speakerState = ready ? speakerState(active) : SpeakerState.IDLE;
+        var comic = ready ? active.role.comic() : null;
         return new Workspace(status, history.stream().map(ConversationTurn::view).toList(),
-                ready && canStartTurn(active),
+                ready && canStartTurn(active) && (comic == null || !comic.finished()),
                 ready && (input != null && input.vad == null && !input.discard
                         || active.turn != null && active.turn.state != TurnState.CANCELLING || output != null),
                 new MicrophoneView(micState, ready && canStartAudio(active),
@@ -293,7 +294,8 @@ public final class RealtimeSession implements AutoCloseable {
                 new SpeakerView(speakerState, output == null ? 0 : output.level),
                 new SettingsView(settings, active == null || ready && canStartTurn(active),
                         ready && active.settingUpdate != null, ready && active.voiceLocked), toyWorkspace,
-                appearance, active == null ? closedUsage : active.usage.view(), audioLatency);
+                appearance, settings.role().localConversation() ? null : (active == null ? closedUsage : active.usage.view()),
+                audioLatency);
     }
 
     public synchronized WorkspaceAppearance appearance() {
@@ -382,6 +384,18 @@ public final class RealtimeSession implements AutoCloseable {
                 || input == null || input.isBlank() || input.length() > MAX_INPUT_CHARS || !withinSessionTime(attempt)) {
             return false;
         }
+        var comic = attempt.role.comic();
+        if (comic != null) {
+            if (comic.finished()) {
+                return false;
+            }
+            var reply = comic.accept(input);
+            if (!reply.blocked() || history.peekLast().state != TurnState.BLOCKED) {
+                appendLocalTurn(reply.input(), reply.output(), reply.blocked() ? TurnState.BLOCKED : TurnState.COMPLETED);
+            }
+            statusChanged.run();
+            return true;
+        }
         if (attempt.role.definition().restrictedInterviewer()) {
             input = input.strip();
             if (!isInterviewInput(input)) {
@@ -405,6 +419,13 @@ public final class RealtimeSession implements AutoCloseable {
         }
         statusChanged.run();
         return true;
+    }
+
+    private void appendLocalTurn(String input, String output, TurnState state) {
+        var turn = new ConversationTurn(++turnNumber, input);
+        turn.replaceReplyWithLocalMessage(output);
+        turn.finish(state);
+        appendHistory(turn);
     }
 
     private boolean isInterviewInput(String input) {
@@ -836,7 +857,7 @@ public final class RealtimeSession implements AutoCloseable {
         }
 
         Objects.requireNonNull(transcriptionModel);
-        if (settings.restrictedInterviewer() && transcriptionModel != TranscriptionModel.OFF) {
+        if (settings.role().fixedText() && transcriptionModel != TranscriptionModel.OFF) {
             publish(State.ERROR, Failure.SETTINGS_REJECTED);
             return;
         }
@@ -844,8 +865,9 @@ public final class RealtimeSession implements AutoCloseable {
             publish(State.ERROR, Failure.TRANSCRIPTION_CONFLICT);
             return;
         }
-        var rates = pricing.models().get(settings.model());
-        if (pricing.invalidCutoff() || pricing.cutoff() != null && rates == null) {
+        boolean local = settings.role().localConversation();
+        var rates = local ? null : pricing.models().get(settings.model());
+        if (!local && (pricing.invalidCutoff() || pricing.cutoff() != null && rates == null)) {
             publish(State.ERROR, Failure.SPEND_CONFIGURATION);
             return;
         }
@@ -856,7 +878,9 @@ public final class RealtimeSession implements AutoCloseable {
         history.clear();
         active = attempt;
         attempt.sessionDeadline = scheduleTimeout.apply(MAX_SESSION_TIME.toNanos());
-        startDeadline(attempt, setupTimeout, Failure.TIMEOUT);
+        if (!local) {
+            startDeadline(attempt, setupTimeout, Failure.TIMEOUT);
+        }
         if (active != attempt) {
             return;
         }
@@ -865,6 +889,13 @@ public final class RealtimeSession implements AutoCloseable {
                 sessionExpired(attempt);
             }
         });
+        if (local) {
+            if (active == attempt) {
+                appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                publish(State.READY, null);
+            }
+            return;
+        }
         publish(State.CONNECTING, null);
         if (active != attempt || !withinSessionTime(attempt)) {
             return;
@@ -914,7 +945,7 @@ public final class RealtimeSession implements AutoCloseable {
         if (!compatibleInput(requested, attempt.transcriptionModel)) {
             return false;
         }
-        if (requested.sameProviderSettings(settings)) {
+        if (settings.role().localConversation() || requested.sameProviderSettings(settings)) {
             // Apply local settings without sending a redundant session.update.
             if (!requested.equals(settings)) {
                 settings = requested;
@@ -946,6 +977,10 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void beginClose(Attempt attempt, Failure limit) {
+        if (attempt.role.definition().localConversation()) {
+            finish(attempt, limit, false);
+            return;
+        }
         attempt.role.cancel();
         if (attempt.settingUpdate != null && !attempt.settingUpdate.written) {
             finish(attempt, limit, true);
@@ -1136,7 +1171,12 @@ public final class RealtimeSession implements AutoCloseable {
         stopPlayback(attempt);
         finishTurn(attempt, TurnState.INTERRUPTED);
         finishPendingVadTurn(attempt);
-        history.forEach(ConversationTurn::abandonInputTranscript);
+        if (attempt.role.definition().localConversation()) {
+            history.clear();
+            closedUsage = null;
+        } else {
+            history.forEach(ConversationTurn::abandonInputTranscript);
+        }
         if (abort) {
             if (attempt.socket != null) {
                 attempt.socket.abort();

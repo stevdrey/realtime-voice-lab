@@ -7,12 +7,16 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 final class RoleSession {
     private final RoleDefinition definition;
     private final ToolPreset toolPreset;
+    private ComicConversation comic;
     private boolean cancelled;
     ConversationTurn lastRedirect;
 
     RoleSession(SessionSettings settings) {
         definition = settings.role();
         toolPreset = settings.toolPreset();
+        if (definition.localConversation()) {
+            comic = new ComicConversation();
+        }
     }
 
     RoleDefinition definition() {
@@ -27,6 +31,10 @@ final class RoleSession {
         return definition.workspaceCapability(toolPreset);
     }
 
+    ComicConversation comic() {
+        return comic;
+    }
+
     boolean cancelled() {
         return cancelled;
     }
@@ -34,5 +42,6 @@ final class RoleSession {
     void cancel() {
         cancelled = true;
         lastRedirect = null;
+        comic = null;
     }
 }

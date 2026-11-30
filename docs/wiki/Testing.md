@@ -258,3 +258,19 @@ The **Stop listening** regressions exercise Server VAD with the mouse and Semant
 The deferred-focus regression holds the socket close open after a role switch. Settings regains focus when the operator leaves it unassigned, and the event filter keeps focus and its entered text when the operator moves there during disconnect.
 
 At 760 × 520 with the largest supported typography and spacing, the audio overlap regression clicks **Stop** and **Stop listening** in both orders while audio plays and VAD captures. It verifies that each action leaves the other stream active, that the dialog and its draft remain intact, and that **Apply** becomes available after the fake socket acknowledges cleanup on the same connection.
+
+## RVL-024 Comic Creator Coach verification
+
+```sh
+env -u OPENAI_API_KEY ./gradlew --offline test \
+  --tests '*ComicConversationTest' --tests '*RealtimeSettingsTest' --tests '*RealtimeVoiceLabAppTest'
+env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
+```
+
+The focused run passed 113 tests. The clean build passed 473 tests.
+
+The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects.
+
+The headless JavaFX journey selects the role in **Settings**, verifies text mode and disabled tools, starts a story, completes all five stages, ends the session and starts a fresh story. It checks that ending the session removes submitted ideas and unsubmitted text. Session tests also cover the five-minute limit and switching away from the role. Transport assertions verify that no provider connection opens.
+
+The coach uses fixed English prompts and local pattern checks for common personal disclosures and unsafe requests. The checks can miss other phrasings or redirect a harmless idea. Accepted text lives in memory for the session and is cleared on end, expiry or role change. Native desktop interaction and usability testing with children remain unverified. This verification used synthetic text on Fedora 45 with Temurin 27.0.1.1+4 and headless JavaFX 27.0.1.

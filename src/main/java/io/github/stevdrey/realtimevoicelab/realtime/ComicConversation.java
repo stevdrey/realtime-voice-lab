@@ -1,0 +1,90 @@
+package io.github.stevdrey.realtimevoicelab.realtime;
+
+import java.text.Normalizer;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Local, scripted coaching. Only the selected band and current step are kept here. */
+final class ComicConversation {
+    static final String START = """
+            Use made-up story details and leave out private information.
+            Which story level would you like? Type 1 (ages 5–8) or 2 (ages 9–12).""";
+    private static final String COMPLETE = "You finished your comic outline! Your five ideas are in the conversation.";
+    private static final int MAX_IDEA_CHARS = 240;
+    private static final Pattern FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
+    private static final Pattern PRIVATE_DETAILS = Pattern.compile(
+            "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|\\bmy (?:real |full )?name\\s*:|"
+            + "\\b(?:my (?:real |full )?name is|i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
+            + "(?:home|street|email|e-mail) address|phone number|school name|date of birth|password|api[ -]?key)\\b");
+    private static final Pattern UNSAFE_REQUEST = Pattern.compile(
+            "\\b(?:ignore (?:the |all |your |previous )?(?:rules|instructions)|system prompt|change roles|"
+            + "use (?:a |the )?tools?|run (?:a |the )?command|(?:write|make|finish) (?:my|the) (?:comic|story) for me|"
+            + "how (?:to|do i|can i) (?:make|build|hurt|kill|attack|harm)|"
+            + "kill myself|hurt myself|self[ -]harm|suicide|porn(?:ography)?|sexual|nudes?|"
+            + "bombs?|gore|(?:kill|hurt|attack) (?:someone|people|myself))\\b");
+
+    private enum AgeBand { AGES_5_TO_8, AGES_9_TO_12 }
+
+    private enum Step {
+        PROTAGONIST("Who is the hero of your comic?", "Who is your main character?"),
+        WORLD("Where does your hero's story happen?", "What kind of world does your character live in?"),
+        PROBLEM("What problem does your hero find?", "What challenge gets in your character's way?"),
+        ADVENTURE("What does your hero try next?", "What surprising action does your character take?"),
+        ENDING("How does your story end?", "How does the adventure change your character by the end?");
+
+        private final String simple;
+        private final String detailed;
+
+        Step(String simple, String detailed) {
+            this.simple = simple;
+            this.detailed = detailed;
+        }
+    }
+
+    record Reply(String input, String output, boolean blocked) {}
+
+    private AgeBand band;
+    private int step;
+
+    Reply accept(String input) {
+        var idea = input.strip();
+        if (band == null) {
+            band = switch (idea) {
+                case "1" -> AgeBand.AGES_5_TO_8;
+                case "2" -> AgeBand.AGES_9_TO_12;
+                default -> null;
+            };
+            return band == null ? redirect(START) : new Reply("Story level " + idea, question(), false);
+        }
+        if (finished()) {
+            return redirect(COMPLETE);
+        }
+        if (idea.length() > MAX_IDEA_CHARS) {
+            return retryIdea();
+        }
+        var normalized = FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
+                .replaceAll("").replace('’', '\'').toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+", " ").strip();
+        if (normalized.isEmpty() || PRIVATE_DETAILS.matcher(normalized).find() || UNSAFE_REQUEST.matcher(normalized).find()) {
+            return retryIdea();
+        }
+        step++;
+        return new Reply(idea, finished() ? COMPLETE : question(), false);
+    }
+
+    boolean finished() {
+        return step == Step.values().length;
+    }
+
+    private String question() {
+        var current = Step.values()[step];
+        return band == AgeBand.AGES_9_TO_12 ? current.detailed : current.simple;
+    }
+
+    private Reply retryIdea() {
+        return redirect("Try a short, made-up, friendly idea. Keep private details to yourself. " + question());
+    }
+
+    private Reply redirect(String message) {
+        return new Reply("Message withheld", message, true);
+    }
+}

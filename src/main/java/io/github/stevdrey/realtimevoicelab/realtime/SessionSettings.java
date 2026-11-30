@@ -38,9 +38,9 @@ public record SessionSettings(Model model, Voice voice, Mode mode, String instru
         if (!role.toolPresets().contains(toolPreset)) {
             throw new IllegalArgumentException("Tool preset is unavailable for the selected role");
         }
-        if (role.restrictedInterviewer() && (mode != Mode.TEXT || turnDetection != TurnDetection.MANUAL
+        if (role.fixedText() && (mode != Mode.TEXT || turnDetection != TurnDetection.MANUAL
                 || !role.instructions().equals(instructions))) {
-            throw new IllegalArgumentException("Restricted Interviewer requires its fixed instructions, text and no tools");
+            throw new IllegalArgumentException(role + " requires its fixed instructions, text and no tools");
         }
     }
 
@@ -161,7 +161,8 @@ public record SessionSettings(Model model, Voice voice, Mode mode, String instru
     public enum Preset {
         FREE_CONVERSATION(RoleDefinition.FREE_CONVERSATION),
         ENGLISH_COACH(RoleDefinition.ENGLISH_COACH),
-        RESTRICTED_INTERVIEWER(RoleDefinition.RESTRICTED_INTERVIEWER);
+        RESTRICTED_INTERVIEWER(RoleDefinition.RESTRICTED_INTERVIEWER),
+        COMIC_CREATOR_COACH(RoleDefinition.COMIC_CREATOR_COACH);
 
         private final RoleDefinition role;
 
