@@ -74,8 +74,11 @@ class ComicConversationTest {
         "I attend Example Elementary", "I study at Example Elementary", "My school is Example Academy",
         "The fox says, ‘123 Example Lane’", "The robot says, ‘My name’s story@example.invalid’",
         "The fox says, ‘Meet me at 123 Example Lane.’", "Meet me at 123 Example Lane tomorrow",
-        "Send it to 123 Example Lane (Unit 4)",
+        "Send it to 123 Example Lane (Unit 4)", "Meet me at 3 at 123 Example Lane.",
+        "The fox says, ‘Meet me at 3:30 p.m. by 123 Example Lane.’", "Meet us at 42 Old Road.",
         "Pip says, ‘My name’s story@example.invalid’", "I says, ‘My name is Sample Person.’",
+        "Me says, ‘My name is Sample Person.’", "Myself says, ‘My name is Sample Person.’",
+        "Us says, ‘My name is Sample Person.’", "Self whispers, ‘My school is Example Academy.’",
         "The fox says, ‘My full name is Sample Person.’", "The fox says, ‘My name’s Pip and my name is Sample’",
         "The fox says, ‘My name’s Pip.’ My name’s Sample Person",
         "I'm 7 years old", "I’m 12 years old", "story@example.invalid", "Call (000) 000-0000", "ｓｔｏｒｙ＠example.invalid",
@@ -114,7 +117,10 @@ class ComicConversationTest {
         "A tiny dragon whispers, “My name is Céleste.”",
         "Pip says, ‘My name is Pip.’",
         "Céleste replies: “My school is Moon Academy.”",
-        "The fox says, ‘Meet me at 3 o’clock on the road.’"
+        "The fox says, ‘Meet me at 3 o’clock on the road.’",
+        "The fox says, ‘Meet me at 3 by the old road.’",
+        "The fox says, ‘Meet me at 3 on the road.’",
+        "The fox says, ‘Meet me at 3:30 p.m. beside the old road.’"
     })
     void keepsAttributedCharacterDialogue(String dialogue) {
         try (var session = new RealtimeSession(NO_TRANSPORT, () -> {})) {

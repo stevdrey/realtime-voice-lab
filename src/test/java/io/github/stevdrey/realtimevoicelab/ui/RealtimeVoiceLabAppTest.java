@@ -1648,7 +1648,8 @@ class RealtimeVoiceLabAppTest {
                         .anyMatch(label -> label.getText().contains("Keep private details to yourself. Who is the hero")));
                 assertFalse(scene.getRoot().lookupAll(".conversation-turn .label").stream().map(Label.class::cast)
                         .anyMatch(label -> label.getText().contains(address)));
-                for (var idea : List.of("Pip says, ‘My name is Pip.’", "The moon",
+                for (var idea : List.of("Pip says, ‘My name is Pip.’",
+                        "The fox says, ‘Meet me at 3 by the old road.’",
                         "A cracked bridge", "A kite", "Home safely")) {
                     composer.setText(idea);
                     send.fire();
