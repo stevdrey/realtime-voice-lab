@@ -70,6 +70,7 @@ class ComicConversationTest {
         "my real name is Sample Person", "My full name: Sample Person", "My name's Sample Person",
         "My name’s Example Person", "I live on Example Lane", "4 Example Street", "123 Example Lane",
         "123 example lane", "123 EXAMPLE LANE", "123 example ln apt. 4", "123 example drive (apt. 4)",
+        "123 old mill road", "123 old mill creek lane apt. 4", "123 Old Mill Creek Lane",
         "My address is 123 Example Lane", "Address: 123 Example Lane", "Our address is 123 Example Lane",
         "123 Example St.", "123 Example Lane, Apt. 4", "123 Example Ln Apt. 4", "123 Example Lane (Apt. 4)",
         "I attend Example Elementary", "I study at Example Elementary", "My school is Example Academy",
@@ -80,9 +81,12 @@ class ComicConversationTest {
         "The fox says, 'Meet me at 3 by the old road, at 123 example lane.'",
         "The fox says, 'Meet me at 3 by the old road, at 123 Example Lane.'",
         "Meet me at 3:30 p.m. by 123 example lane.",
+        "Meet me at 3 by the bridge, at 2 bears drive.",
+        "Meet me at 3 by the bridge, there is 2 bears drive (apt. 4).",
         "The fox says, ‘Meet me at 3:30 p.m. by 123 Example Lane.’", "Meet us at 42 Old Road.",
         "Pip says, ‘My name’s story@example.invalid’", "I says, ‘My name is Sample Person.’",
         "Me says, ‘My name is Sample Person.’", "Myself says, ‘My name is Sample Person.’",
+        "Me-Myself says, 'My name is Sample Person.'", "I'm-me says, 'My name is Sample Person.'",
         "Us says, ‘My name is Sample Person.’", "Self whispers, ‘My school is Example Academy.’",
         "The fox says, ‘My full name is Sample Person.’", "The fox says, ‘My name’s Pip and my name is Sample’",
         "The fox says, ‘My name’s Pip.’ My name’s Sample Person",
@@ -130,7 +134,10 @@ class ComicConversationTest {
         "The fox says, ‘Meet me at 3 o’clock on the road.’",
         "The fox says, ‘Meet me at 3 by the old road.’",
         "The fox says, ‘Meet me at 3 on the road.’",
-        "The fox says, ‘Meet me at 3:30 p.m. beside the old road.’"
+        "The fox says, ‘Meet me at 3:30 p.m. beside the old road.’",
+        "Meet me at 3 by the bridge, where 2 bears drive.",
+        "Meet me at 3 by the old road and watch 2 bears drive.",
+        "Meet me at 3 by the bridge, where 4 friends explore Moon Lane."
     })
     void keepsAttributedCharacterDialogue(String dialogue) {
         assertIdeaKept(dialogue);
@@ -139,6 +146,7 @@ class ComicConversationTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "3 friends walk down the road", "2 bears drive", "100 robots race down the street.", "100 robots drive.",
+        "4 friends explore Moon Lane.", "3 robots race Rainbow Road.", "4 friends explore moon lane.",
         "She learns how to build a raft", "Pip can use the tools to fix it", "I go to the dragon cave",
         "I am 100 feet tall"
     })

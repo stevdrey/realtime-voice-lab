@@ -16,26 +16,29 @@ final class ComicConversation {
     private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
     private static final String IDENTITY_LABEL = "my (?:" + NAME_LABEL + "|" + SCHOOL_LABEL + ")";
     private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
-    private static final String PERSONAL_PRONOUN = "(?:i|me|my|mine|myself|self|we|us|our|ours|ourself|ourselves|"
+    private static final String PERSONAL_PRONOUN = "(?:i(?:'m|'ve|'ll|'d)?|me|my|mine|myself|self|"
+            + "we(?:'re|'ve|'ll|'d)?|us|our|ours|ourself|ourselves|"
             + "you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|"
             + "they|them|their|theirs|themself|themselves)";
+    private static final String PRONOUN_SPEAKER = PERSONAL_PRONOUN + "(?:-" + PERSONAL_PRONOUN + ")*";
     // A single attributed line may name a character or their fictional school.
     private static final Pattern ATTRIBUTED_IDENTITY = Pattern.compile(
             "(?:(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5}|"
-            + "(?!" + PERSONAL_PRONOUN + " )[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
+            + "(?!" + PRONOUN_SPEAKER + " )[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
             + "(?:says|replies|whispers)[,:]? "
             + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
     private static final String STREET_TYPE = "street|lane|avenue|road|court|boulevard|st|ln|ave|rd|dr|ct|blvd";
     private static final String STREET_ADDRESS_TEXT = "\\d{1,6} (?!o'clock\\b)(?:[\\p{L}\\p{N}'-]+ ){1,6}"
             + "(?:" + STREET_TYPE + "|drive)\\b\\.?";
-    private static final String COMPACT_STREET_NAME =
-            "(?:(?!(?:a|an|the|at|by|in|on|to|down|up|along|near|from)\\b)[\\p{L}][\\p{L}\\p{N}'-]*\\.? ){1,3}";
+    // With no address lead-in or unit, keep the shape narrow enough to exclude counted story sentences.
+    private static final String COMPACT_ADDRESS_TEXT = "\\d{1,6} "
+            + "(?:(?!(?:a|an|the|at|by|in|on|to|down|up|along|near|from)\\b)[\\p{L}][\\p{L}\\p{N}'-]*\\.? ){1,2}"
+            + "(?:" + STREET_TYPE + ")\\b";
     private static final String ADDRESS_UNIT = "(?:(?:apt\\.?|apartment|unit|suite) +|# *)[\\p{L}\\p{N}-]+";
     private static final String UNIT_SUFFIX = "(?:,? +" + ADDRESS_UNIT + "| *\\(" + ADDRESS_UNIT + "\\))";
-    // In standalone lowercase text, an apartment or unit distinguishes the street type "drive" from the verb.
+    private static final String ADDRESS_WITH_UNIT = STREET_ADDRESS_TEXT + UNIT_SUFFIX;
     private static final Pattern STANDALONE_ADDRESS = Pattern.compile(
-            "\\d{1,6} " + COMPACT_STREET_NAME + "(?:" + STREET_TYPE + "|drive(?=\\.?" + UNIT_SUFFIX + "))\\b\\.?"
-            + UNIT_SUFFIX + "?[.!?]?");
+            "(?:" + COMPACT_ADDRESS_TEXT + "|" + ADDRESS_WITH_UNIT + ")[.!?]?");
     private static final String MEETING_AT = "\\b(?:meet (?:me |us )?|find (?:me|us) )at ";
     private static final String TIME_BEFORE_LOCATION = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?"
             + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:at|by|in|on|near|beside|along|around|outside|inside|"
@@ -48,8 +51,9 @@ final class ComicConversation {
             "(?:\\b(?:live (?:at|on|near|by) |(?:house|home) is (?:at |on )?|(?:send|mail|deliver) (?:it|this) to )"
             + "|" + MEETING_AT + "(?:" + TIME_BEFORE_LOCATION + ")?+)" + STREET_ADDRESS_TEXT);
     private static final Pattern ADDRESS_LATER_IN_TIMED_MEETING = Pattern.compile(
-            MEETING_AT + TIME_BEFORE_LOCATION + "[^.!?\"]*?\\b\\d{1,6} " + COMPACT_STREET_NAME
-            + "(?:" + STREET_TYPE + "|drive)\\b");
+            MEETING_AT + TIME_BEFORE_LOCATION + "[^.!?\"]*?\\b(?:"
+            + "(?:at|on|by|near) " + STREET_ADDRESS_TEXT
+            + "|" + COMPACT_ADDRESS_TEXT + "|" + ADDRESS_WITH_UNIT + ")");
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
             + "\\bmy (?:real|full) " + NAME_LABEL + "|"
