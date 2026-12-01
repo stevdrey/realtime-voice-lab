@@ -28,21 +28,27 @@ final class ComicConversation {
             + "(?:says|replies|whispers)[,:]? "
             + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
     private static final String STREET_TYPE = "street|lane|avenue|road|court|boulevard|st|ln|ave|rd|dr|ct|blvd";
-    private static final String STREET_ADDRESS_TEXT = "\\d{1,6} (?!o'clock\\b)(?:[\\p{L}\\p{N}'-]+ ){1,6}"
-            + "(?:" + STREET_TYPE + "|drive)\\b\\.?";
+    private static final String FULL_STREET_TYPE = "(?:" + STREET_TYPE + "|drive)\\b\\.?";
+    private static final String STREET_NAME_TOKEN = "(?:(?:n|e|s|w|ne|nw|se|sw|st|ste|mt|ft)\\.|[\\p{L}\\p{N}'-]+)";
+    private static final String LOCATION_CUE =
+            "at|by|in|on|near|beside|along|around|outside|inside|under|over|next to|across from|in front of";
+    // A location cue alone does not make a numbered story phrase such as "2 bears down the road" an address.
+    private static final String STREET_ADDRESS_TEXT = "\\d{1,6} (?!o'clock\\b)"
+            + "(?:(?!(?:" + LOCATION_CUE + "|down|up|through|across) (?:a|an|the)\\b)"
+            + STREET_NAME_TOKEN + " ){1,6}" + FULL_STREET_TYPE;
     // With no address lead-in or unit, keep the shape narrow enough to exclude counted story sentences.
     private static final String COMPACT_ADDRESS_TEXT = "\\d{1,6} "
             + "(?:(?!(?:a|an|the|at|by|in|on|to|down|up|along|near|from)\\b)[\\p{L}][\\p{L}\\p{N}'-]*\\.? ){1,2}"
             + "(?:" + STREET_TYPE + ")\\b";
     private static final String ADDRESS_UNIT = "(?:(?:apt\\.?|apartment|unit|suite) +|# *)[\\p{L}\\p{N}-]+";
     private static final String UNIT_SUFFIX = "(?:,? +" + ADDRESS_UNIT + "| *\\(" + ADDRESS_UNIT + "\\))";
-    private static final String ADDRESS_WITH_UNIT = STREET_ADDRESS_TEXT + UNIT_SUFFIX;
+    private static final String ADDRESS_WITH_UNIT =
+            "\\d{1,6} (?:" + STREET_NAME_TOKEN + " ){1,6}" + FULL_STREET_TYPE + UNIT_SUFFIX;
     private static final Pattern STANDALONE_ADDRESS = Pattern.compile(
             "(?:" + COMPACT_ADDRESS_TEXT + "|" + ADDRESS_WITH_UNIT + ")[.!?]?");
     private static final String MEETING_AT = "\\b(?:meet (?:me |us )?|find (?:me|us) )at ";
     private static final String TIME_BEFORE_LOCATION = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?"
-            + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:at|by|in|on|near|beside|along|around|outside|inside|"
-            + "under|over|next to|across from|in front of) ";
+            + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:" + LOCATION_CUE + ") ";
     // Matched on cased text: capitalized street names separate addresses from "3 friends walk down the road".
     private static final Pattern NAMED_ADDRESS = Pattern.compile("\\b\\d{1,6} (?:\\p{Lu}[\\p{L}\\p{N}'-]*\\.? ){1,4}"
             + "(?i:" + STREET_TYPE + "|drive)\\b");
@@ -52,7 +58,7 @@ final class ComicConversation {
             + "|" + MEETING_AT + "(?:" + TIME_BEFORE_LOCATION + ")?+)" + STREET_ADDRESS_TEXT);
     private static final Pattern ADDRESS_LATER_IN_TIMED_MEETING = Pattern.compile(
             MEETING_AT + TIME_BEFORE_LOCATION + "[^.!?\"]*?\\b(?:"
-            + "(?:at|on|by|near) " + STREET_ADDRESS_TEXT
+            + "(?:" + LOCATION_CUE + "|(?:go|head|come) to) " + STREET_ADDRESS_TEXT
             + "|" + COMPACT_ADDRESS_TEXT + "|" + ADDRESS_WITH_UNIT + ")");
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"

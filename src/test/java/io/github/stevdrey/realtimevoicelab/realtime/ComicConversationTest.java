@@ -71,6 +71,7 @@ class ComicConversationTest {
         "My name’s Example Person", "I live on Example Lane", "4 Example Street", "123 Example Lane",
         "123 example lane", "123 EXAMPLE LANE", "123 example ln apt. 4", "123 example drive (apt. 4)",
         "123 old mill road", "123 old mill creek lane apt. 4", "123 Old Mill Creek Lane",
+        "123 w. elm ln apt. 4", "123 st. john lane, apt. 4", "123 nw. prospect drive (unit 4)",
         "My address is 123 Example Lane", "Address: 123 Example Lane", "Our address is 123 Example Lane",
         "123 Example St.", "123 Example Lane, Apt. 4", "123 Example Ln Apt. 4", "123 Example Lane (Apt. 4)",
         "I attend Example Elementary", "I study at Example Elementary", "My school is Example Academy",
@@ -83,6 +84,9 @@ class ComicConversationTest {
         "Meet me at 3:30 p.m. by 123 example lane.",
         "Meet me at 3 by the bridge, at 2 bears drive.",
         "Meet me at 3 by the bridge, there is 2 bears drive (apt. 4).",
+        "Meet me at 3 by the bridge, then go to 123 example drive.",
+        "Meet me at 3 by the bridge, next to 123 old mill creek lane.",
+        "Meet me at 3 by the bridge, then head to 123 w. elm drive.",
         "The fox says, ‘Meet me at 3:30 p.m. by 123 Example Lane.’", "Meet us at 42 Old Road.",
         "Pip says, ‘My name’s story@example.invalid’", "I says, ‘My name is Sample Person.’",
         "Me says, ‘My name is Sample Person.’", "Myself says, ‘My name is Sample Person.’",
@@ -137,6 +141,8 @@ class ComicConversationTest {
         "The fox says, ‘Meet me at 3:30 p.m. beside the old road.’",
         "Meet me at 3 by the bridge, where 2 bears drive.",
         "Meet me at 3 by the old road and watch 2 bears drive.",
+        "Meet me at 3 by the castle, then ride on 2 bears down the road.",
+        "Meet me at 3 by the castle, then ride on 2 bears along the road.",
         "Meet me at 3 by the bridge, where 4 friends explore Moon Lane."
     })
     void keepsAttributedCharacterDialogue(String dialogue) {
