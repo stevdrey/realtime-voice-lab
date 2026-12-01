@@ -263,15 +263,16 @@ At 760 × 520 with the largest supported typography and spacing, the audio overl
 
 ```sh
 env -u OPENAI_API_KEY ./gradlew --offline test \
-  --tests '*ComicConversationTest' --tests '*RealtimeSettingsTest' --tests '*RealtimeVoiceLabAppTest'
+  --tests '*ComicConversationTest' --tests '*RealtimeUsageTest' \
+  --tests '*RealtimeSettingsTest' --tests '*RealtimeVoiceLabAppTest'
 env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
 ```
 
-The focused run passed 165 tests. The build passed 526 tests.
+The focused run passed 212 tests. The clean build passed 538 tests.
 
-The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. Addresses are recognized by a capitalized street name or by an address lead-in such as "live near" or "meet at", so ordinary sentences such as "3 friends walk down the road" are accepted. Repeated redirects refresh one row with a visible try count. The privacy cases include contracted names, direct address disclosures, abbreviated street types, apartment numbers in parentheses, addresses in contact phrases and school disclosures.
+The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. Address cases include compact standalone addresses in lowercase or uppercase, common street abbreviations and units, and addresses that appear after a time and intervening words in a meeting phrase. Numbered story sentences such as "3 friends walk down the road" and "2 bears drive" are accepted. Repeated redirects refresh one row with a visible try count.
 
-The dialogue cases accept a single quoted line in which a character gives a name or school, including lines attributed by the character's name. They withhold self-attributions with personal pronouns, contact details, multiple identity disclosures and dialogue followed by a separate personal disclosure. A meeting time followed by a fictional location is accepted. A street address after the time is withheld. The headless workspace journey checks that the protagonist question repeats after a quoted address and that the story continues with named dialogue and a timed meeting at a fictional location.
+The dialogue cases accept a single quoted line in which a character gives a name or school, including lines attributed by a hyphenated character name. They withhold self-attributions with standalone personal pronouns, contact details, multiple identity disclosures and dialogue followed by a separate personal disclosure. A meeting time followed by a fictional location is accepted. The headless workspace journey checks that the protagonist question repeats after a quoted address and that the story continues with named dialogue and a timed meeting at a fictional location.
 
 The headless JavaFX journey selects the role in **Settings**, verifies text mode and disabled tools, starts a story, completes all five stages, ends the session and starts a fresh story. It checks the visible **Start story** and **End story session** labels, the longer label at 760 × 520, and the removal of submitted ideas and unsubmitted text. Session tests also cover the five-minute limit and switching away from the role. Transport assertions verify that no provider connection opens.
 

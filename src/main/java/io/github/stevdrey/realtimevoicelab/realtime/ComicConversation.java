@@ -22,22 +22,34 @@ final class ComicConversation {
     // A single attributed line may name a character or their fictional school.
     private static final Pattern ATTRIBUTED_IDENTITY = Pattern.compile(
             "(?:(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5}|"
-            + "(?!" + PERSONAL_PRONOUN + "\\b)[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
+            + "(?!" + PERSONAL_PRONOUN + " )[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
             + "(?:says|replies|whispers)[,:]? "
             + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
+    private static final String STREET_TYPE = "street|lane|avenue|road|court|boulevard|st|ln|ave|rd|dr|ct|blvd";
     private static final String STREET_ADDRESS_TEXT = "\\d{1,6} (?!o'clock\\b)(?:[\\p{L}\\p{N}'-]+ ){1,6}"
-            + "(?:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b\\.?";
+            + "(?:" + STREET_TYPE + "|drive)\\b\\.?";
+    private static final String COMPACT_STREET_NAME =
+            "(?:(?!(?:a|an|the|at|by|in|on|to|down|up|along|near|from)\\b)[\\p{L}][\\p{L}\\p{N}'-]*\\.? ){1,3}";
+    private static final String ADDRESS_UNIT = "(?:(?:apt\\.?|apartment|unit|suite) +|# *)[\\p{L}\\p{N}-]+";
+    private static final String UNIT_SUFFIX = "(?:,? +" + ADDRESS_UNIT + "| *\\(" + ADDRESS_UNIT + "\\))";
+    // In standalone lowercase text, an apartment or unit distinguishes the street type "drive" from the verb.
+    private static final Pattern STANDALONE_ADDRESS = Pattern.compile(
+            "\\d{1,6} " + COMPACT_STREET_NAME + "(?:" + STREET_TYPE + "|drive(?=\\.?" + UNIT_SUFFIX + "))\\b\\.?"
+            + UNIT_SUFFIX + "?[.!?]?");
+    private static final String MEETING_AT = "\\b(?:meet (?:me |us )?|find (?:me|us) )at ";
     private static final String TIME_BEFORE_LOCATION = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?"
             + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:at|by|in|on|near|beside|along|around|outside|inside|"
             + "under|over|next to|across from|in front of) ";
     // Matched on cased text: capitalized street names separate addresses from "3 friends walk down the road".
     private static final Pattern NAMED_ADDRESS = Pattern.compile("\\b\\d{1,6} (?:\\p{Lu}[\\p{L}\\p{N}'-]*\\.? ){1,4}"
-            + "(?i:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b");
+            + "(?i:" + STREET_TYPE + "|drive)\\b");
     // Once a meeting time is recognized, check the location that follows it.
     private static final Pattern ADDRESS_AFTER_LEAD_IN = Pattern.compile(
-            "\\b(?:live (?:at|on|near|by) |(?:house|home) is (?:at |on )?"
-            + "|(?:meet (?:me |us )?|find (?:me|us) )at (?:" + TIME_BEFORE_LOCATION + ")?+"
-            + "|(?:send|mail|deliver) (?:it|this) to )" + STREET_ADDRESS_TEXT);
+            "(?:\\b(?:live (?:at|on|near|by) |(?:house|home) is (?:at |on )?|(?:send|mail|deliver) (?:it|this) to )"
+            + "|" + MEETING_AT + "(?:" + TIME_BEFORE_LOCATION + ")?+)" + STREET_ADDRESS_TEXT);
+    private static final Pattern ADDRESS_LATER_IN_TIMED_MEETING = Pattern.compile(
+            MEETING_AT + TIME_BEFORE_LOCATION + "[^.!?\"]*?\\b\\d{1,6} " + COMPACT_STREET_NAME
+            + "(?:" + STREET_TYPE + "|drive)\\b");
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
             + "\\bmy (?:real|full) " + NAME_LABEL + "|"
@@ -115,7 +127,8 @@ final class ComicConversation {
 
     private boolean containsPrivateDetails(String normalized, String cased) {
         if (PRIVATE_DETAILS.matcher(normalized).find() || NAMED_ADDRESS.matcher(cased).find()
-                || ADDRESS_AFTER_LEAD_IN.matcher(normalized).find()) {
+                || STANDALONE_ADDRESS.matcher(normalized).matches() || ADDRESS_AFTER_LEAD_IN.matcher(normalized).find()
+                || ADDRESS_LATER_IN_TIMED_MEETING.matcher(normalized).find()) {
             return true;
         }
         var disclosures = IDENTITY_DISCLOSURE.matcher(normalized);
