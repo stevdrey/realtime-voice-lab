@@ -294,7 +294,8 @@ public final class RealtimeSession implements AutoCloseable {
                 new SpeakerView(speakerState, output == null ? 0 : output.level),
                 new SettingsView(settings, active == null || ready && canStartTurn(active),
                         ready && active.settingUpdate != null, ready && active.voiceLocked), toyWorkspace,
-                appearance, settings.role().localConversation() ? null : (active == null ? closedUsage : active.usage.view()),
+                appearance, active == null ? closedUsage
+                        : active.role.definition().localConversation() ? null : active.usage.view(),
                 audioLatency);
     }
 
@@ -390,9 +391,11 @@ public final class RealtimeSession implements AutoCloseable {
                 return false;
             }
             var reply = comic.accept(input);
-            if (!reply.blocked() || history.peekLast().state != TurnState.BLOCKED) {
-                appendLocalTurn(reply.input(), reply.output(), reply.blocked() ? TurnState.BLOCKED : TurnState.COMPLETED);
+            if (reply.blocked() && history.peekLast().state == TurnState.BLOCKED) {
+                // Refresh one redirect row so repeated redirects stay visible without evicting ideas.
+                history.removeLast();
             }
+            appendLocalTurn(reply.input(), reply.output(), reply.blocked() ? TurnState.BLOCKED : TurnState.COMPLETED);
             statusChanged.run();
             return true;
         }

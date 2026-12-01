@@ -267,9 +267,9 @@ env -u OPENAI_API_KEY ./gradlew --offline test \
 env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
 ```
 
-The focused run passed 153 tests. The clean build passed 513 tests.
+The focused run passed 165 tests. The build passed 526 tests.
 
-The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. The privacy cases include contracted names, direct address disclosures, abbreviated street types, apartment numbers in parentheses, addresses in contact phrases and school disclosures.
+The scripted stories exercise both bands (ages 5–8 and 9–12) through the protagonist, world, problem, adventure and ending. They assert one question per step, preserve the contributor's words and stop accepting new ideas after the ending. Synthetic privacy and unsafe inputs are withheld, leave the current question in place and cannot push valid ideas out of the conversation through repeated redirects. Addresses are recognized by a capitalized street name or by an address lead-in such as "live near" or "meet at", so ordinary sentences such as "3 friends walk down the road" are accepted. Repeated redirects refresh one row with a visible try count. The privacy cases include contracted names, direct address disclosures, abbreviated street types, apartment numbers in parentheses, addresses in contact phrases and school disclosures.
 
 The dialogue cases accept a single quoted line in which a character gives a name or school, including lines attributed by the character's name. They withhold self-attributions with personal pronouns, contact details, multiple identity disclosures and dialogue followed by a separate personal disclosure. A meeting time followed by a fictional location is accepted. A street address after the time is withheld. The headless workspace journey checks that the protagonist question repeats after a quoted address and that the story continues with named dialogue and a timed meeting at a fictional location.
 

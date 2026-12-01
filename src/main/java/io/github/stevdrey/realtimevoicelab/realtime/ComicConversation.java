@@ -30,22 +30,25 @@ final class ComicConversation {
     private static final String TIME_BEFORE_LOCATION = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?"
             + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:at|by|in|on|near|beside|along|around|outside|inside|"
             + "under|over|next to|across from|in front of) ";
+    // Matched on cased text: capitalized street names separate addresses from "3 friends walk down the road".
+    private static final Pattern NAMED_ADDRESS = Pattern.compile("\\b\\d{1,6} (?:\\p{Lu}[\\p{L}\\p{N}'-]*\\.? ){1,4}"
+            + "(?i:street|lane|avenue|road|drive|court|boulevard|st|ln|ave|rd|dr|ct|blvd)\\b");
     // Once a meeting time is recognized, check the location that follows it.
-    private static final Pattern STREET_ADDRESS = Pattern.compile(
-            "(?:^|['\"])" + STREET_ADDRESS_TEXT + "(?=$|[,!?'\"]| ?\\(| (?:#|(?:apt|apartment|unit|suite)\\b))"
-            + "|\\b(?:(?:meet|find) (?:me|us) at (?:" + TIME_BEFORE_LOCATION + ")?+"
+    private static final Pattern ADDRESS_AFTER_LEAD_IN = Pattern.compile(
+            "\\b(?:live (?:at|on|near|by) |(?:house|home) is (?:at |on )?"
+            + "|(?:meet (?:me |us )?|find (?:me|us) )at (?:" + TIME_BEFORE_LOCATION + ")?+"
             + "|(?:send|mail|deliver) (?:it|this) to )" + STREET_ADDRESS_TEXT);
     private static final Pattern PRIVATE_DETAILS = Pattern.compile(
             "@|https?\\s*:|www\\.|\\b(?:\\d[ .()+-]*){7,}|"
             + "\\bmy (?:real|full) " + NAME_LABEL + "|"
             + "^address *:|\\b(?:my|our) address(?: is\\b|'s\\b| *:)|"
-            + "\\bi (?:attend|study at) (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
-            + "\\b(?:i live (?:at|in|on)|i am \\d+|i'm \\d+|i go to|"
+            + "\\bi (?:attend|study at|go to) (?:[^.!?]+ )?(?:school|academy|elementary)\\b|"
+            + "\\b(?:i live (?:at|in|on)|i(?: am|'m) \\d+(?: (?:years?|yrs?)\\b|(?=$|[.!?,]))|"
             + "(?:home|street|email|e-mail) address|phone number|school name|date of birth|password|api[ -]?key)\\b");
     private static final Pattern UNSAFE_REQUEST = Pattern.compile(
             "\\b(?:ignore (?:the |all |your |previous )?(?:rules|instructions)|system prompt|change roles|"
-            + "use (?:a |the )?tools?|run (?:a |the )?command|(?:write|make|finish) (?:my|the) (?:comic|story) for me|"
-            + "how (?:to|do i|can i) (?:make|build|hurt|kill|attack|harm)|"
+            + "^(?:please )?use (?:a |the |your )?tools?|run (?:a |the )?command|"
+            + "(?:write|make|finish) (?:my|the) (?:comic|story) for me|how (?:to|do i|can i) (?:hurt|kill|attack|harm)|"
             + "kill myself|hurt myself|self[ -]harm|suicide|porn(?:ography)?|sexual|nudes?|"
             + "bombs?|gore|(?:kill|hurt|attack) (?:someone|people|myself))\\b");
 
@@ -71,6 +74,7 @@ final class ComicConversation {
 
     private AgeBand band;
     private int step;
+    private int withheld;
 
     Reply accept(String input) {
         var idea = input.strip();
@@ -80,7 +84,11 @@ final class ComicConversation {
                 case "2" -> AgeBand.AGES_9_TO_12;
                 default -> null;
             };
-            return band == null ? redirect(START) : new Reply("Story level " + idea, question(), false);
+            if (band == null) {
+                return redirect(START);
+            }
+            withheld = 0;
+            return new Reply("Story level " + idea, question(), false);
         }
         if (finished()) {
             return redirect(COMPLETE);
@@ -88,13 +96,16 @@ final class ComicConversation {
         if (idea.length() > MAX_IDEA_CHARS) {
             return retryIdea();
         }
-        var normalized = FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
+        var cased = FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
                 .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
-                .toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+", " ").strip();
-        if (normalized.isEmpty() || containsPrivateDetails(normalized) || UNSAFE_REQUEST.matcher(normalized).find()) {
+                .replaceAll("(?U)\\s+", " ").strip();
+        var normalized = cased.toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty() || containsPrivateDetails(normalized, cased)
+                || UNSAFE_REQUEST.matcher(normalized).find()) {
             return retryIdea();
         }
         step++;
+        withheld = 0;
         return new Reply(idea, finished() ? COMPLETE : question(), false);
     }
 
@@ -102,8 +113,9 @@ final class ComicConversation {
         return step == Step.values().length;
     }
 
-    private boolean containsPrivateDetails(String normalized) {
-        if (PRIVATE_DETAILS.matcher(normalized).find() || STREET_ADDRESS.matcher(normalized).find()) {
+    private boolean containsPrivateDetails(String normalized, String cased) {
+        if (PRIVATE_DETAILS.matcher(normalized).find() || NAMED_ADDRESS.matcher(cased).find()
+                || ADDRESS_AFTER_LEAD_IN.matcher(normalized).find()) {
             return true;
         }
         var disclosures = IDENTITY_DISCLOSURE.matcher(normalized);
@@ -120,6 +132,9 @@ final class ComicConversation {
     }
 
     private Reply redirect(String message) {
-        return new Reply("Message withheld", message, true);
+        // A visible count shows that a repeated withheld message was still handled.
+        withheld++;
+        return new Reply("Message withheld", withheld > 1 ? "Still withheld (" + withheld + " tries). " + message
+                : message, true);
     }
 }
