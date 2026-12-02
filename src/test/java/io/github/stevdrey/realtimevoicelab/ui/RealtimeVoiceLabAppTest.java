@@ -3,6 +3,7 @@ package io.github.stevdrey.realtimevoicelab.ui;
 import java.net.http.WebSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -88,6 +89,7 @@ import javafx.stage.Window;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -1667,6 +1669,59 @@ class RealtimeVoiceLabAppTest {
                 composer.setText("Unsubmitted idea");
                 connectButton(stage).fire();
                 assertEquals("", composer.getText());
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RVL_COMIC_LAYA_MODEL_DIR", matches = ".+")
+    void showsFilteredComicTextWithTheLocalLayaModel() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
+                var settings = openSettings(stage);
+                this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
+                ((Button) settings.lookup("#apply-settings")).fire();
+                connectButton(stage).fire();
+                var composer = (TextField) stage.getScene().lookup("#text-composer");
+                var send = (Button) stage.getScene().lookup("#send-text");
+                composer.setText("1");
+                send.fire();
+                composer.setText("The dragon is called Paper Fin. My nickname is pine bark staging.");
+                send.fire();
+                assertEquals("", composer.getText());
+                return null;
+            });
+            awaitOnFxThread(() -> stage.getScene().getRoot().lookupAll(".conversation-turn .label").stream()
+                    .map(Label.class::cast).anyMatch(label -> label.getText()
+                            .contains("The dragon is called Paper Fin. My nickname is [a name].")),
+                    "The sanitized protagonist answer should be visible");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                assertFalse(scene.getRoot().lookupAll(".conversation-turn .label").stream().map(Label.class::cast)
+                        .anyMatch(label -> label.getText().contains("pine bark staging")));
+                ((TextField) scene.lookup("#text-composer"))
+                        .setText("A fox sees Moss Willow Station at five and goes home.");
+                ((Button) scene.lookup("#send-text")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !stage.getScene().lookup("#text-composer").isDisabled(),
+                    "The model-backed review should finish", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var visible = stage.getScene().getRoot().lookupAll(".conversation-turn .label").stream()
+                        .map(Label.class::cast).map(Label::getText).toList();
+                assertTrue(visible.contains("A fox sees [a place] and goes home."), visible.toString());
+                connectButton(stage).fire();
+                assertTrue(stage.getScene().getRoot().lookupAll(".conversation-turn").isEmpty());
+                assertTrue(transport.attempts.isEmpty());
                 return null;
             });
         } finally {
@@ -4160,7 +4215,11 @@ class RealtimeVoiceLabAppTest {
     }
 
     private void awaitOnFxThread(Callable<Boolean> condition, String failureMessage) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        awaitOnFxThread(condition, failureMessage, Duration.ofSeconds(5));
+    }
+
+    private void awaitOnFxThread(Callable<Boolean> condition, String failureMessage, Duration timeout) throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             if (onFxThread(condition)) {
                 return;

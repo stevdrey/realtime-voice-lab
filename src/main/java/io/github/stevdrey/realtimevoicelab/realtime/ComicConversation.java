@@ -1,15 +1,18 @@
 package io.github.stevdrey.realtimevoicelab.realtime;
 
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Local, scripted coaching. Only the selected band and current step are kept here. */
+/** Local, scripted coaching with a bounded history of sanitized story context. */
 final class ComicConversation {
     static final String START = """
             Use made-up story details and leave out private information.
             Which story level would you like? Type 1 (ages 5–8) or 2 (ages 9–12).""";
     private static final String COMPLETE = "You finished your comic outline! Your five ideas are in the conversation.";
+    private static final String CLARIFICATION = "I kept that detail private. What made-up detail should your character use?";
     private static final int MAX_IDEA_CHARS = 240;
     private static final Pattern FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
     private static final String NAME_LABEL = "name(?: is\\b|'s\\b| *:)";
@@ -97,6 +100,50 @@ final class ComicConversation {
     private AgeBand band;
     private int step;
     private int withheld;
+    private List<ComicPrivacy.Turn> context = List.of();
+    private ComicPrivacy.Label declared;
+    private boolean clarifying;
+    private ComicPrivacy.Language language = ComicPrivacy.Language.EN;
+
+    ComicPrivacy.Input reviewInput(String input) {
+        var idea = input.strip();
+        if (band == null || finished() || idea.length() > MAX_IDEA_CHARS) {
+            return null;
+        }
+        var cased = canonical(idea);
+        var normalized = cased.toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty() || UNSAFE_REQUEST.matcher(normalized).find()) {
+            return null;
+        }
+        if (ComicPrivacy.Language.detect(cased) == ComicPrivacy.Language.ES) {
+            language = ComicPrivacy.Language.ES;
+        }
+        var turns = new ArrayList<>(context);
+        turns.add(prompt());
+        if (declared != null) {
+            turns.add(new ComicPrivacy.Turn("user", "The speaker clarified ownership.", declared, null));
+        }
+        return new ComicPrivacy.Input(idea, turns, language, containsPrivateDetails(normalized, cased),
+                Step.values()[step] == Step.WORLD);
+    }
+
+    Reply acceptReview(ComicPrivacy.Result result) {
+        if (result.withheld()) {
+            if (result.declared() != null) {
+                declared = result.declared();
+            }
+            if (result.clarify()) {
+                clarifying = true;
+                return redirect(CLARIFICATION);
+            }
+            return retryIdea();
+        }
+        // Only the sanitized answer may contribute context to a later turn.
+        context = List.of(prompt(), new ComicPrivacy.Turn("user", result.text()));
+        clarifying = false;
+        declared = null;
+        return advance(result.text());
+    }
 
     Reply accept(String input) {
         var idea = input.strip();
@@ -118,24 +165,37 @@ final class ComicConversation {
         if (idea.length() > MAX_IDEA_CHARS) {
             return retryIdea();
         }
-        var cased = FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
-                .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
-                .replaceAll("(?U)\\s+", " ").strip();
+        var cased = canonical(idea);
         var normalized = cased.toLowerCase(Locale.ROOT);
         if (normalized.isEmpty() || containsPrivateDetails(normalized, cased)
                 || UNSAFE_REQUEST.matcher(normalized).find()) {
             return retryIdea();
         }
+        return advance(idea);
+    }
+
+    private Reply advance(String idea) {
         step++;
         withheld = 0;
         return new Reply(idea, finished() ? COMPLETE : question(), false);
+    }
+
+    private static String canonical(String idea) {
+        return FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
+                .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
+                .replaceAll("(?U)\\s+", " ").strip();
     }
 
     boolean finished() {
         return step == Step.values().length;
     }
 
-    private boolean containsPrivateDetails(String normalized, String cased) {
+    static boolean containsPrivateDetails(String text) {
+        var cased = canonical(text);
+        return containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased);
+    }
+
+    private static boolean containsPrivateDetails(String normalized, String cased) {
         if (PRIVATE_DETAILS.matcher(normalized).find() || NAMED_ADDRESS.matcher(cased).find()
                 || STANDALONE_ADDRESS.matcher(normalized).matches() || ADDRESS_AFTER_LEAD_IN.matcher(normalized).find()
                 || ADDRESS_LATER_IN_TIMED_MEETING.matcher(normalized).find()) {
@@ -148,6 +208,12 @@ final class ComicConversation {
     private String question() {
         var current = Step.values()[step];
         return band == AgeBand.AGES_9_TO_12 ? current.detailed : current.simple;
+    }
+
+    private ComicPrivacy.Turn prompt() {
+        var kind = Step.values()[step] == Step.PROTAGONIST ? ComicPrivacy.Kind.NAME : null;
+        return new ComicPrivacy.Turn("assistant", clarifying ? CLARIFICATION : question(),
+                kind == null ? null : ComicPrivacy.Label.FICTION, kind, true);
     }
 
     private Reply retryIdea() {

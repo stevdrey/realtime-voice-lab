@@ -22,6 +22,14 @@ Select **Restricted Interviewer** to practice a software engineering interview i
 
 Select **Comic Creator Coach**, then choose **Start story** on the session button. Pick a story level for ages 5–8 or 9–12 and answer five short questions with fictional ideas. The guide runs locally in text and keeps each idea in the conversation until the story session ends. See [RVL-024](../../issues/57).
 
+To enable Laya for Comic Creator, put `laya-multilingual.int8.onnx` and `tokenizer.json` from the [pinned Apache-2.0 model bundle](https://huggingface.co/Perfica-Dev/laya-multilingual-base-onnx/tree/128871e7d3167d4d091af0cbfa7ed62e17433d0a) in a local directory. The files are about 397 MiB together. For a checkout using the ignored `.rvl-models/laya` directory, launch with:
+
+```sh
+RVL_COMIC_LAYA_MODEL_DIR="$PWD/.rvl-models/laya" ./gradlew --offline run
+```
+
+The application verifies the files before local inference. Comic Creator preserves the surrounding story when it can replace an individual detail. It asks for a made-up replacement when an unclear detail is the entire answer. The role uses its built-in pattern checks when the model directory is unset.
+
 Open **Theme** in the app header to apply **Ocean**, save the current appearance under a name, or load a saved profile. Dismiss the dialog with **Close** or **Esc**. **Reset to default** restores the built-in indigo theme and keeps your saved profiles. Saving an existing name updates that profile. Profiles are case-insensitive and stored as versioned JSON under `~/.realtime-voice-lab/themes/`. The app starts with the default theme and you can load any saved profile after restart. Theme changes work during an active session. While VAD is capturing, the dialog offers **Stop listening**.
 
 With **Toy workspace and themes** selected, ask for the current app theme or ask to preview **Ocean**. The app shows the preview and the header button changes to **Theme preview**. Open it to **Keep preview** or **Discard preview**. Closing the dialog also discards the preview. You can ask to apply a built-in theme directly, and **Undo theme change** restores the prior appearance after you apply or keep a tool-suggested theme. Save through the Theme dialog to retain an applied appearance as a profile. See [RVL-018](../../issues/51).

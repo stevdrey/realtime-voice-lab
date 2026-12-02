@@ -5,6 +5,9 @@ module io.github.stevdrey.realtimevoicelab {
     requires java.desktop;
     requires com.fasterxml.jackson.core;
     requires com.fasterxml.jackson.databind;
+    requires com.microsoft.onnxruntime;
+    requires ai.djl.tokenizers;
+    requires org.slf4j;
 
     exports io.github.stevdrey.realtimevoicelab.ui to javafx.graphics;
     opens io.github.stevdrey.realtimevoicelab.ui to javafx.fxml;

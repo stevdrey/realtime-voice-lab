@@ -276,4 +276,17 @@ The dialogue cases accept a single quoted line in which a character gives a name
 
 The headless JavaFX journey selects the role in **Settings**, verifies text mode and disabled tools, starts a story, completes all five stages, ends the session and starts a fresh story. It checks the visible **Start story** and **End story session** labels, the longer label at 760 × 520, and the removal of submitted ideas and unsubmitted text. Session tests also cover the five-minute limit and switching away from the role. Transport assertions verify that no provider connection opens.
 
-The coach uses fixed English prompts and local pattern checks for common personal disclosures and unsafe requests. The checks can miss other phrasings or redirect a harmless idea. Accepted text lives in memory for the session and is cleared on end, expiry or role change. The maintainer verified the original story journey on the desktop with synthetic input. The follow-up used synthetic inputs and headless JavaFX on Fedora 45 with Temurin 27.0.1.1+4 and JavaFX 27.0.1. Usability testing with children remains unverified.
+The coach uses fixed English prompts and local checks for unsafe requests. With the pinned model bundle configured, it evaluates potential personal details in English and Spanish using local rules and Laya. It saves only the filtered answer and only uses filtered prior text as story context. A timed-out or failed inference withholds the turn. Closing, expiring or switching the role cancels pending work and prevents late completions from updating the next session. The default pattern checks apply when a model directory is unset.
+
+The Java privacy tests replay 32 held-out synthetic cases plus 13 known regressions using recorded model outputs. The session tests use a fake judge and transport to verify missing model behavior, timeout, clarification, history cleanup and late completion. The mixed-input checks also verify complete address redaction with apartment numbers, standalone address clarification and withholding input made entirely of private disclosures. To exercise the same cases and the headless workspace journey with the local model bundle from the README, run:
+
+```sh
+env -u OPENAI_API_KEY RVL_COMIC_LAYA_VERIFY_DIR="$PWD/.rvl-models/laya" \
+  ./gradlew --offline test -PcomicLayaUiCheck \
+  --tests '*ComicPrivacyTest' \
+  --tests '*RealtimeVoiceLabAppTest.showsFilteredComicTextWithTheLocalLayaModel'
+```
+
+On Fedora 45 with Temurin 27.0.1.1+4, the offline `build installDist` run passed 621 tests and skipped the two model-backed checks by design. The command above, also run with `--tests '*ComicPrivacySessionTest'`, passed all 64 focused tests with the installed bundle. The installed launcher started under headless JavaFX. The model-backed workspace opened no provider connection and cleared the story on end.
+
+The maintainer verified the original story journey on the desktop with synthetic input. The Laya integration checks use synthetic text and headless JavaFX. Usability with children remains unverified.
