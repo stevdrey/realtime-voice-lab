@@ -278,15 +278,32 @@ The headless JavaFX journey selects the role in **Settings**, verifies text mode
 
 The coach uses fixed English prompts and local checks for unsafe requests. With the pinned model bundle configured, it evaluates potential personal details in English and Spanish using local rules and Laya. It saves only the filtered answer and only uses filtered prior text as story context. A timed-out or failed inference withholds the turn. Closing, expiring or switching the role cancels pending work and prevents late completions from updating the next session. The default pattern checks apply when a model directory is unset.
 
-The Java privacy tests replay 32 held-out synthetic cases plus 13 known regressions using recorded model outputs. The session tests use a fake judge and transport to verify missing model behavior, timeout, clarification, history cleanup and late completion. The mixed-input checks also verify complete address redaction with apartment numbers, standalone address clarification and withholding input made entirely of private disclosures. To exercise the same cases and the headless workspace journey with the local model bundle from the README, run:
+The Java privacy tests replay 32 held-out synthetic cases plus 13 known regressions using recorded model outputs. Each fixture specifies whether the turn is withheld and asserts the exact visible text and clarification state. The session tests use a fake judge and transport to verify missing model behavior, timeout, clarification, history cleanup and late completion.
+
+The mixed-input checks cover apartment numbers, shared and separate addresses, standalone address clarification, and input made entirely of private disclosures. They verify that redacting a lowercase name leaves a following story clause intact. After a personal clarification, the coach withholds unrecognized private replies and resumes the story on an explicitly fictional replacement, including replies introduced with “In my story” or “En mi cuento.”
+
+The dialogue checks cover quoted addresses, phone numbers and email addresses even when the judge is strongly confident the text is fictional. When a turn repeats a protected address or phone number, both mentions are removed from the story and subsequent model context. The checks include street abbreviations, supported house numbers written in words, explicit `+1` phone formatting and ownership stated inside a quote or through a reference to the speaker's family. Several quotes joined by a transition still count as a single withheld turn when they contain only disclosures. Mixed turns retain their narrative text.
+
+The built-in filter tests cover addresses, phone numbers and email in spoken form. Positive controls cover explicitly invented addresses and phone numbers, hyphenated character names, numbered story actions with different characters and meetings without an address. A separate check preserves a meeting time when the address that follows it is redacted.
+
+Use the local model bundle from the README to run the corpus and headless workspace checks.
 
 ```sh
 env -u OPENAI_API_KEY RVL_COMIC_LAYA_VERIFY_DIR="$PWD/.rvl-models/laya" \
   ./gradlew --offline test -PcomicLayaUiCheck \
   --tests '*ComicPrivacyTest' \
+  --tests '*ComicPrivacySessionTest' \
   --tests '*RealtimeVoiceLabAppTest.showsFilteredComicTextWithTheLocalLayaModel'
 ```
 
-On Fedora 45 with Temurin 27.0.1.1+4, the offline `build installDist` run passed 621 tests and skipped the two model-backed checks by design. The command above, also run with `--tests '*ComicPrivacySessionTest'`, passed all 64 focused tests with the installed bundle. The installed launcher started under headless JavaFX. The model-backed workspace opened no provider connection and cleared the story on end.
+On Fedora 45 with Temurin 27.0.1.1+4, the offline `build installDist` run passed 696 tests and skipped the two model-backed checks. The command above passed all 134 focused tests with the installed bundle. The model-backed workspace opened no provider connection and cleared the story on end.
 
 The maintainer verified the original story journey on the desktop with synthetic input. The Laya integration checks use synthetic text and headless JavaFX. Usability with children remains unverified.
+
+### Comic Creator privacy experiment
+
+This is a local prototype for private exploration with synthetic stories. Deterministic checks locate candidate details, normalize supported formats and group repeated addresses or phone numbers within a turn. A local rule can protect every recognized copy of a contact when any mention needs redaction. With the pinned Laya model configured, unresolved attribution is evaluated locally using the whole current turn, the candidate and sanitized story context. The built-in filter remains available without the model.
+
+The verified scope is the synthetic English and Spanish corpus and the regression cases listed above. Coverage of names, contact formats, indirect ownership, speech-recognition errors and references across turns is incomplete. A candidate the rules fail to locate may never reach the classifier. Ambiguous fictional details can still be withheld. Public use and use with children are outside the verification scope.
+
+For a research follow-up, compare the current filter with a structured contact parser and a lightweight local span detector. Use a separate synthetic test set with fictional, personal and mixed turns in both languages, including speech-like spelling and repeated details. Report personal spans missed, fictional text removed, incorrect story advances, and local latency and memory use. Keep the existing corpus as a regression set.

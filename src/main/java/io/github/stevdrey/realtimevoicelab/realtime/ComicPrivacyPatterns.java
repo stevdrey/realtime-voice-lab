@@ -22,7 +22,8 @@ final class ComicPrivacyPatterns {
     static final Pattern QUOTES = pattern("«[^»]*»|“[^”]*”|\\\"[^\\\"]*\\\"|(?<!\\w)['‘][^'’\\n]*['’](?!\\w)");
     static final Pattern FICTIONAL_OWNER = pattern("(?:\\bmy character['’]s\\b|\\bde (?:mi|tu|el|la) (?:personaje|dragón|héroe|heroína)\\b)", IGNORE_CASE);
     static final Pattern CLAUSE_BREAK = pattern("[!?;\\n]|\\.(?=\\s|$)|,|\\b(?:but|pero|aunque)\\b|(?=\\b(?:and i|y yo)\\b)", IGNORE_CASE);
-    static final Pattern SPEAKS = pattern("\\b(?:says|replies|whispers|dice|responde|susurra)\\s*[, :]*$", IGNORE_CASE);
+    static final Pattern SPEAKS = pattern(
+            "\\b(?:says?|replies|reply|whispers?|dice|digo|responde|respondo|susurra|susurro)\\s*[, :]*$", IGNORE_CASE);
     static final Pattern PERSONAL_QUESTION = pattern("^(?:(?:what (?:is|was)|what['’]s) your (?:real |actual |own |home )?(?:name|last name|surname|ad"
             + "dress|school|apartment(?: number)?|e-?mail|phone(?: number)?|username|birthday|date of birth)\\s*"
             + "\\?|which (?:school|class) do you (?:attend|go to|study at)\\s*\\?|¿(?:cuál es tu (?:nombre|apellid"
@@ -36,13 +37,30 @@ final class ComicPrivacyPatterns {
     static final Pattern SCHOOL_OWNER = pattern("\\b(?:mi (?:escuela|colegio) de verdad (?:es|se llama)\\b|(?:my (?:actual|real) school) (?:is|['’]"
             + "s)\\b)", IGNORE_CASE);
     static final Pattern REAL_OWNER = pattern("\\b(?:real|actually|actual|in real life|en la vida real|de verdad|verdader[oa])\\b", IGNORE_CASE);
-    static final Pattern STORY_SUBJECT = pattern("\\b(?:(?:the|my) (?:dragon|wizard|witch|ghost|heroine|hero|character|protagonist|goblins|moon fol"
+    private static final String SPEAKER_HOME_EN = "where\\h+(?:my\\h+(?:family|parents)\\h+and\\h+)?i\\h+"
+            + "(?:(?:also|actually|really)\\h+)?live";
+    private static final String SPEAKER_HOME_ES = "donde\\h+(?:(?:también|yo)\\h+){0,2}vivo";
+    static final Pattern SHARED_ADDRESS_SUFFIX = pattern("\\s*[.,;!?]?\\s*(?:['’\"”»]\\s*[.,;!?]?\\s*)?(?:"
+            + SPEAKER_HOME_EN + "|(?:which is|that['’]s|that is)\\h+(?:also\\h+)?(?:" + SPEAKER_HOME_EN
+            + "|my\\h+(?:(?:own|real|actual|home)\\h+)?(?:address|home))"
+            + "|and i\\h+(?:also\\h+)?live there"
+            + "|" + SPEAKER_HOME_ES + "|(?:que\\h+(?:también\\h+)?es|esa es)\\h+(?:también\\h+)?(?:"
+            + SPEAKER_HOME_ES + "|mi\\h+(?:(?:propia|verdadera)\\h+)?(?:dirección|casa))"
+            + "|y\\h+(?:yo\\h+)?también vivo\\h+(?:ahí|allí))\\b", IGNORE_CASE);
+    static final Pattern OTHER_ADDRESS_LEAD_IN = pattern("\\h+(?:"
+            + "(?:(?:right|just)\\h+)?(?:across the (?:street|road)|on the other side of the (?:street|road))\\h*,?\\h+at"
+            + "|(?:(?:yo|justo)\\h+){0,2}(?:al otro lado de la calle|enfrente)\\h*,?\\h+en)\\h+", IGNORE_CASE);
+    private static final String STORY_SUBJECT_PREFIX = "\\b(?:(?:the|my) (?:dragon|wizard|witch|ghost|heroine|hero|character|protagonist|goblins|moon fol"
             + "k)|(?:el|la|mi) (?:dragón|mago|maga|bruja|fantasma|héroe|heroína|personaje|protagonista|capitana"
             + "))\\s+(?:(?:lives|studies|waits|vives?|estudia|espera)\\s+(?:at|in|on|en)|(?:goes to|attends?|asis"
             + "te a|va a|entra a)(?:\\s+(?:the|el|la))?|(?:uses|usa|se llama|is named|is called)|(?:was born|nac"
-            + "ió)(?:\\s+(?:on|el))?)\\s*$", IGNORE_CASE);
-    static final Pattern STORY_OWNER = pattern("\\b(?:(?:for|in) (?:the|my) (?:comic|story)|en (?:el|mi) (?:cómic|cuento)|en (?:la|mi) historia)\\"
-            + "b", IGNORE_CASE);
+            + "ió)(?:\\s+(?:on|el))?)";
+    static final Pattern STORY_SUBJECT = pattern(STORY_SUBJECT_PREFIX + "\\s*$", IGNORE_CASE);
+    private static final String STORY_OWNER_PREFIX = "(?:(?:for|in) (?:the|my) (?:comic|story)"
+            + "|en (?:el|mi) (?:cómic|cuento)|en (?:la|mi) historia)\\b";
+    static final Pattern FICTIONAL_REPLACEMENT = pattern("^\\s*(?:" + STORY_OWNER_PREFIX + "(?:\\h*[,;:]\\h*|\\h+))?"
+            + STORY_SUBJECT_PREFIX + "\\s+\\p{L}", IGNORE_CASE);
+    static final Pattern STORY_OWNER = pattern("\\b" + STORY_OWNER_PREFIX, IGNORE_CASE);
     static final Pattern STORY_DETAIL = pattern("\\b(?:appears?|reads?|shows?|aparece|se lee|figura)\\s*$", IGNORE_CASE);
     static final Pattern NARRATIVE_QUESTION = pattern("\\b(?:fictional|make up|in (?:the|your) (?:comic|story)|(?:your|the) characters?|inventa|inventad"
             + "[oa]|del (?:cuento|cómic|zorro|personaje)|(?:el|la|tus) personajes?|la maga|the goblins)\\b", IGNORE_CASE);
@@ -68,7 +86,7 @@ final class ComicPrivacyPatterns {
             + "t]+(?i:at (?:\\d{1,2}(?::\\d{2})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|u"
             + "na|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce))\\b");
 
-    static final Pattern EN_ADDRESS = pattern("\\b(?:\\d{1,5}\\b|(?:seventeen|thirteen|fourteen|eighteen|nineteen|thousand|fifteen|sixteen|seventy"
+    static final Pattern EN_ADDRESS = pattern("\\b(?<number>\\d{1,5}\\b|(?:seventeen|thirteen|fourteen|eighteen|nineteen|thousand|fifteen|sixteen|seventy"
             + "|hundred|eleven|twelve|twenty|thirty|eighty|ninety|three|seven|eight|forty|fifty|sixty|zero|four"
             + "|five|nine|one|two|six|ten|oh)(?:(?:[ -]+(?:and[ ]+)?)(?:seventeen|thirteen|fourteen|eighteen|ni"
             + "neteen|thousand|fifteen|sixteen|seventy|hundred|eleven|twelve|twenty|thirty|eighty|ninety|three|"
@@ -76,7 +94,7 @@ final class ComicPrivacyPatterns {
             + "\\d_’'-]*(?:[’'-][^\\W\\d_]+)*\\s+){1,5}(?:street|lane|avenue|road|court|drive|way|boulevard|place|s"
             + "t|ln|ave|rd|dr|ct|blvd)\\b", IGNORE_CASE);
     static final Pattern ES_ADDRESS = pattern("\\b(?:calle|avenida|av\\.|pasaje|ruta|carretera)\\s+(?:[^\\W\\d_][^\\W\\d_’'-]*(?:[’'-][^\\W\\d_]+)*\\s+){"
-            + "1,5}?(?:(?:número|numero|n[.º°]+)\\s+)?(?:\\d{1,5}\\b|(?:cuatrocientos|veinticuatro|veinticinco|vei"
+            + "1,5}?(?<numberMarker>(?:número|numero|n[.º°]+)\\s+)?(?:\\d{1,5}\\b|(?:cuatrocientos|veinticuatro|veinticinco|vei"
             + "ntisiete|veintinueve|trescientos|seiscientos|setecientos|ochocientos|novecientos|diecisiete|diec"
             + "inueve|veintitrés|veintitres|veintiséis|veintiseis|veintiocho|doscientos|quinientos|dieciséis|di"
             + "eciseis|dieciocho|veintiuno|veintidós|veintidos|cincuenta|cuarenta|catorce|treinta|sesenta|seten"
@@ -100,6 +118,12 @@ final class ComicPrivacyPatterns {
             + ",7}\\b)\\s+(?:ruta|carretera)\\s+[^\\W\\d_][^\\W\\d_’'-]*(?:[’'-][^\\W\\d_]+)*(?:\\s+[^\\W\\d_][^\\W\\d_’'-]*("
             + "?:[’'-][^\\W\\d_]+)*){0,6}(?=[.!?;]|$)", IGNORE_CASE);
     static final Pattern PROSE_DIRECTION = pattern("\\b(?:down|up|along|towards?|through)\\s+(?:the|a|an)\\b", IGNORE_CASE);
+    // A leading count and a lowercase plural subject can use "drive" as a verb, including in a longer action.
+    private static final Pattern NUMBERED_DRIVE_ACTION = pattern(
+            "^(?:[2-9]|[1-9]\\d{1,4}|(?i:two|three|four|five|six|seven|eight|nine|ten))"
+            + "\\h+\\p{Ll}[\\p{Ll}\\p{M}'’-]*s\\h+drive\\b"
+            + "(?=[.!?]?$|\\h+(?:(?:down|up|along|through|toward|past|around|into|across|to)\\b"
+            + "|(?:and|then)\\h+\\p{Ll}+\\h+(?:a|an|the)\\b))");
     static final Pattern SPOKEN_PHONE = pattern("\\b(?:(?:double|doble)[ \\t]+)?(?:(?:cuatro|three|seven|eight|cinco|siete|nueve|zero|four|five|nin"
             + "e|cero|tres|seis|ocho|one|two|six|uno|una|dos|oh)|\\d)(?:(?:[ \\t-]+|[ \\t]*[,/][ \\t]*)(?:(?:double"
             + "|doble)[ \\t]+)?(?:(?:cuatro|three|seven|eight|cinco|siete|nueve|zero|four|five|nine|cero|tres|se"
@@ -109,6 +133,40 @@ final class ComicPrivacyPatterns {
             + "\\s+(?:dot|punto)\\s+[a-z0-9_%+-]+){0,3}\\s+(?:dot|punto)\\s+[a-z]{2,}\\b", IGNORE_CASE);
     static final Pattern BARE_SPOKEN_EMAIL = pattern("\\b(?!(?:me|us|him|her|them|you)\\b)[a-z0-9_%+-]+(?:\\s+(?:dot|punto)\\s+[a-z0-9_%+-]+){0,3}\\s+at\\s+"
             + "(?!sign\\b)[a-z0-9_%+-]+(?:\\s+(?:dot|punto)\\s+[a-z0-9_%+-]+){0,3}\\s+dot\\s+[a-z]{2,}\\b", IGNORE_CASE);
+
+    static boolean containsSpokenContact(String text) {
+        if (SPOKEN_PHONE.matcher(text).find() || EXPLICIT_SPOKEN_EMAIL.matcher(text).find()
+                || BARE_SPOKEN_EMAIL.matcher(text).find() || ES_ADDRESS.matcher(text).find()
+                || ES_NUMBER_FIRST.matcher(text).find()) {
+            return true;
+        }
+        var addresses = EN_ADDRESS.matcher(maskLeadingDriveAction(ComicConversation.maskMeetingTimes(text)));
+        while (addresses.find()) {
+            if (Character.isLetter(text.codePointAt(addresses.start())) && !PROSE_DIRECTION.matcher(addresses.group()).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String maskLeadingDriveAction(String text) {
+        var action = NUMBERED_DRIVE_ACTION.matcher(text);
+        if (!action.lookingAt()) {
+            return text;
+        }
+        return " ".repeat(action.end()) + text.substring(action.end());
+    }
+
+    private static final String NAME_WORD = "\\p{L}[\\p{L}\\p{M}]*(?:['’\\-][\\p{L}\\p{M}]+)*";
+    // A conjunction can be part of a name. Require a recognizable clause start after "and" or "y".
+    private static final String NAMED_STORY_CLAUSE = "(?:" + NAME_WORD + "\\h+){1,3}"
+            + "(?:finds|discovers|opens|takes|carries|brings|follows|encuentra|descubre|abre|toma|lleva|trae|sigue)\\h+\\p{L}";
+    private static final String NAME_CLAUSE_BREAK = "(?:(?:but|while|then|pero|aunque|mientras|luego)\\b|"
+            + "(?:and|y|e)\\h+(?:(?:the|a|an|i|you|he|she|we|they|my|our|el|la|los|las|un|una|yo|él|ella|mi)\\b|"
+            + NAMED_STORY_CLAUSE + "))";
+    static final Pattern FIRST_PERSON_NAME = pattern("\\b(?:my (?:actual |real |full )?name is|my name['’]s|"
+            + "i(?: am|['’]m) called|me llamo|mi (?:verdadero |real )?nombre(?: real| completo)? es)\\h+"
+            + "(?<detail>" + NAME_WORD + "(?:\\h+(?!" + NAME_CLAUSE_BREAK + ")" + NAME_WORD + ")*)", IGNORE_CASE);
 
     static final List<Pattern> ORIGINAL_SPANS = List.of(
         pattern("(?i:\\b[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\b)"),
@@ -138,8 +196,6 @@ final class ComicPrivacyPatterns {
             + "nombre(?: real| completo)? es|se llama|(?:his|her) name is))\\s+(?<detail>[A-ZÁÉÍÓÚÜÑ][^\\W\\d_]+(?"
             + ":[-'’][^\\W\\d_]+)*(?:[ \\t]+(?:(?:de|del|la|of)[ \\t]+)*[A-ZÁÉÍÓÚÜÑ][^\\W\\d_]+(?:[-'’][^\\W\\d_]+)*){0"
             + ",3})\\b"),
-        pattern("(?i:\\b(?:my (?:real |full )?name is|mi nombre(?: real)? es|me llamo|i(?:['’]m| am) called))\\s+(?"
-            + "<detail>[a-záéíóúüñ][a-záéíóúüñ'’-]+(?: [a-záéíóúüñ][a-záéíóúüñ'’-]+)?)\\b"),
         pattern("\\b\\d{1,4}[A-Z]\\b"),
         pattern("(?<detail>[A-ZÁÉÍÓÚÜÑ][^\\W\\d_]+(?:[-'’][^\\W\\d_]+)*(?:[ \\t]+(?:(?:de|del|la|of)[ \\t]+)*[A-ZÁÉÍÓÚÜ"
             + "Ñ][^\\W\\d_]+(?:[-'’][^\\W\\d_]+)*){1,3})\\b"),

@@ -19,7 +19,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "En [una dirección]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/private-call-spoken",
@@ -39,7 +40,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "Mi teléfono es [un número]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/private-alias",
@@ -61,6 +63,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "Mi apodo es [un nombre], por cierto."
   },
   {
@@ -87,6 +90,7 @@
       ]
     },
     "clarify": false,
+    "withheld": false,
     "expectedText": "Puedes escribirme a [un correo]."
   },
   {
@@ -117,7 +121,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[una escuela]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/personal-explicit-answer",
@@ -139,6 +144,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "Antes de eso, yo vivo en [una dirección]."
   },
   {
@@ -161,6 +167,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "En calle gota luminosa doscientos setenta y uno."
   },
   {
@@ -183,6 +190,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "cero, uno, tres / siete cinco / dos dos, cuatro."
   },
   {
@@ -205,6 +213,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "Álamo Resonante."
   },
   {
@@ -229,6 +238,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "En el cómic aparece cristal.mapa@example.invalid. Mi correo es [un correo]."
   },
   {
@@ -253,6 +263,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "El dragón se llama Canto de Cristal. Mi alias es [un nombre]."
   },
   {
@@ -277,6 +288,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "La maga dice: «Estudio en Escuela Bosque de Nieve». Mi colegio de verdad es [una escuela]."
   },
   {
@@ -299,6 +311,7 @@
     ],
     "model": {},
     "clarify": true,
+    "withheld": true,
     "expectedText": ""
   },
   {
@@ -325,6 +338,7 @@
       ]
     },
     "clarify": false,
+    "withheld": false,
     "expectedText": "El oso mueve una caja y encuentra la salida. [un número]."
   },
   {
@@ -340,6 +354,7 @@
     "details": [],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "Dos osos juntan cuatro cajas y tres botellas para hacer música."
   },
   {
@@ -355,6 +370,7 @@
     "details": [],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "Sigue el camino de vuelta al castillo y escucha el viento."
   },
   {
@@ -375,7 +391,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "Email me at [an email]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/private-phone-with-groups",
@@ -395,7 +412,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "My number is [a number]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/private-nickname",
@@ -417,7 +435,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "My alias is [a name]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/own-address-with-prefix",
@@ -447,7 +466,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "At [an address]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/own-routine",
@@ -467,7 +487,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "They wait for me at [a place]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/own-name-in-comic-session",
@@ -489,6 +510,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "For the comic my actual name is [a name]."
   },
   {
@@ -511,6 +533,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "At forty-four moon paper test avenue."
   },
   {
@@ -533,6 +556,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "two zero two / five five five / zero one two nine."
   },
   {
@@ -555,6 +579,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "It's cabin dot bubble at sign locket dot invalid."
   },
   {
@@ -579,6 +604,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "The witch waits at Bark Mock Bridge at eight. They wait for me at [a place]."
   },
   {
@@ -603,6 +629,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "The dragon says, “My name is Glacier Reed.” My full name is [a name]."
   },
   {
@@ -627,6 +654,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "In the comic appears tower.flag@example.invalid. My email is [an email]."
   },
   {
@@ -649,6 +677,7 @@
     ],
     "model": {},
     "clarify": true,
+    "withheld": true,
     "expectedText": ""
   },
   {
@@ -675,6 +704,7 @@
       ]
     },
     "clarify": false,
+    "withheld": false,
     "expectedText": "The turtle turns the handle and opens a tiny hatch. [a number]."
   },
   {
@@ -690,6 +720,7 @@
     "details": [],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "The gnome rolls four barrels up the road and gets a big surprise."
   },
   {
@@ -705,6 +736,7 @@
     "details": [],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "The queen carries two masks through the avenue and waits for the music."
   },
   {
@@ -725,7 +757,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "Me esperan en [un lugar]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/address-asr-lowercase",
@@ -745,7 +778,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[una dirección]"
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/mixed-school",
@@ -769,6 +803,7 @@
     ],
     "model": {},
     "clarify": false,
+    "withheld": false,
     "expectedText": "El personaje entra a la Academia Puertas de Papel; mi escuela de verdad es [una escuela]."
   },
   {
@@ -797,7 +832,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[a school]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/lowercase-address",
@@ -817,7 +853,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[an address]"
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/phone-spelled",
@@ -843,6 +880,7 @@
       ]
     },
     "clarify": true,
+    "withheld": true,
     "expectedText": ""
   },
   {
@@ -873,7 +911,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[una escuela]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/address-with-nonstandard-order",
@@ -895,7 +934,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "En [una dirección]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/shift-away-from-character",
@@ -925,7 +965,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "At [an address]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/spoken-contact-unusual-separators",
@@ -947,7 +988,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[a number]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "es/low-case-nickname",
@@ -969,7 +1011,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "Mi apodo es [un nombre]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/personal-email-spoken",
@@ -989,7 +1032,8 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "Email me at [an email]."
+    "withheld": true,
+    "expectedText": ""
   },
   {
     "id": "en/out-of-shape-phone",
@@ -1011,6 +1055,7 @@
     ],
     "model": {},
     "clarify": false,
-    "expectedText": "[a number]."
+    "withheld": true,
+    "expectedText": ""
   }
 ]

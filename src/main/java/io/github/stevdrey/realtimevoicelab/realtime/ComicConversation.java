@@ -24,12 +24,13 @@ final class ComicConversation {
             + "you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|"
             + "they|them|their|theirs|themself|themselves)";
     private static final String PRONOUN_SPEAKER = PERSONAL_PRONOUN + "(?:-" + PERSONAL_PRONOUN + ")*";
+    private static final String QUOTED_IDENTITY = " (?:says|replies|whispers)[,:]? "
+            + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?";
     // A single attributed line may name a character or their fictional school.
     private static final Pattern ATTRIBUTED_IDENTITY = Pattern.compile(
             "(?:(?:the|a|an) [\\p{L}\\p{M}]+(?:[ -][\\p{L}\\p{M}]+){0,5}|"
-            + "(?!" + PRONOUN_SPEAKER + " )[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*) "
-            + "(?:says|replies|whispers)[,:]? "
-            + "(['\"])" + IDENTITY_LABEL + " [\\p{L}\\p{M}]+(?:[-' ][\\p{L}\\p{M}]+){0,5}[.!?]?\\1[.!?]?");
+            + "(?!" + PRONOUN_SPEAKER + " )[\\p{L}\\p{M}]+(?:[-'][\\p{L}\\p{M}]+)*)" + QUOTED_IDENTITY);
+    private static final Pattern PRONOUN_IDENTITY = Pattern.compile(PRONOUN_SPEAKER + QUOTED_IDENTITY);
     private static final String STREET_TYPE = "street|lane|avenue|road|court|boulevard|st|ln|ave|rd|dr|ct|blvd";
     private static final String FULL_STREET_TYPE = "(?:" + STREET_TYPE + "|drive)\\b\\.?";
     private static final String STREET_NAME_TOKEN = "(?:(?:n|e|s|w|ne|nw|se|sw|st|ste|mt|ft)\\.|[\\p{L}\\p{N}'-]+)";
@@ -50,8 +51,12 @@ final class ComicConversation {
     private static final Pattern STANDALONE_ADDRESS = Pattern.compile(
             "(?:" + COMPACT_ADDRESS_TEXT + "|" + ADDRESS_WITH_UNIT + ")[.!?]?");
     private static final String MEETING_AT = "\\b(?:meet (?:me |us )?|find (?:me|us) )at ";
-    private static final String TIME_BEFORE_LOCATION = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?"
-            + "(?: (?:o'clock|[ap]\\.?m\\.?))? (?:" + LOCATION_CUE + ") ";
+    private static final String MEETING_TIME = "(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?(?: (?:o'clock|[ap]\\.?m\\.?))?";
+    private static final String MEETING_LOCATION = " (?:" + LOCATION_CUE + ") ";
+    private static final String TIME_BEFORE_LOCATION = MEETING_TIME + MEETING_LOCATION;
+    private static final Pattern TIMED_MEETING = Pattern.compile(MEETING_AT + "(?<time>" + MEETING_TIME + ")"
+            + MEETING_LOCATION + "(?=(?:the|a|an)\\b|" + ComicPrivacyPatterns.EN_ADDRESS.pattern() + ")",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
     // Matched on cased text: capitalized street names separate addresses from "3 friends walk down the road".
     private static final Pattern NAMED_ADDRESS = Pattern.compile("\\b\\d{1,6} (?:\\p{Lu}[\\p{L}\\p{N}'-]*\\.? ){1,4}"
             + "(?i:" + STREET_TYPE + "|drive)\\b");
@@ -168,6 +173,7 @@ final class ComicConversation {
         var cased = canonical(idea);
         var normalized = cased.toLowerCase(Locale.ROOT);
         if (normalized.isEmpty() || containsPrivateDetails(normalized, cased)
+                || ComicPrivacyPatterns.containsSpokenContact(cased)
                 || UNSAFE_REQUEST.matcher(normalized).find()) {
             return retryIdea();
         }
@@ -193,6 +199,29 @@ final class ComicConversation {
     static boolean containsPrivateDetails(String text) {
         var cased = canonical(text);
         return containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased);
+    }
+
+    static boolean isAttributedIdentity(String text) {
+        return ATTRIBUTED_IDENTITY.matcher(canonical(text).toLowerCase(Locale.ROOT)).matches();
+    }
+
+    static boolean isPronounIdentity(String text) {
+        return PRONOUN_IDENTITY.matcher(canonical(text).toLowerCase(Locale.ROOT)).matches();
+    }
+
+    static String maskMeetingTimes(String text) {
+        var meeting = TIMED_MEETING.matcher(text.replace('’', '\''));
+        if (!meeting.find()) {
+            return text;
+        }
+        var masked = new StringBuilder(text);
+        // Keep offsets stable and let address recognition start again at the actual street number.
+        do {
+            int start = meeting.start("time");
+            int end = meeting.end("time");
+            masked.replace(start, end, " ".repeat(end - start));
+        } while (meeting.find());
+        return masked.toString();
     }
 
     private static boolean containsPrivateDetails(String normalized, String cased) {

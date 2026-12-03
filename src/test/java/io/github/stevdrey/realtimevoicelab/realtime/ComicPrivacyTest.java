@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,7 +52,70 @@ class ComicPrivacyTest {
                 }
                 assertTrue(comic.finished());
             }
+            for (String idea : List.of("2 bears drive", "Two rabbits drive", "Two rabbits drive and find a cave.",
+                    "3 friends walk down the road",
+                    "100 robots race down the street.", "Me-Owl says, 'My name is Me-Owl.'",
+                    "He-Robot says, 'My name is He-Robot.'",
+                    "Meet me at 3 by the old road.", "Meet me at 3 o'clock on the road.")) {
+                var comic = new ComicConversation();
+                comic.accept("1");
+                var reply = comic.acceptReview(filter.review(comic.reviewInput(idea)));
+                assertEquals(idea, reply.input());
+                assertTrue(reply.output().contains("Where does your hero"));
+            }
+            for (var disclosure : List.of("Me says, 'My name is Sample Person.'",
+                    "Myself says, 'My name is Sample Person.'", "The red fox says, 'My phone is 202-555-0146.'",
+                    "Meet me at 123 Example Lane.",
+                    "The fox says, 'My phone is 202-555-0146.' The owl says, 'My phone is 202-555-0147.'",
+                    "The fox says, 'My phone is 202-555-0146,' then the owl says, 'My phone is 202-555-0147.'",
+                    "El zorro dice: «Mi teléfono es 202-555-0146». Luego el búho dice: «Mi teléfono es 202-555-0147».",
+                    "The fox says, 'The fictional phone number is 202-555-0146.' My phone is 202-555-0146.",
+                    "The fox says, 'The fictional phone number is 202-555-0146.' I say, 'My actual phone number is 202-555-0146.'",
+                    "The fox says, 'The fictional address is 12 Oak Lane.' That is also my home.")) {
+                var comic = new ComicConversation();
+                comic.accept("1");
+                var reply = comic.acceptReview(filter.review(comic.reviewInput(disclosure)));
+                assertTrue(reply.blocked(), disclosure);
+                assertEquals("Message withheld", reply.input(), disclosure);
+                var replacement = comic.acceptReview(filter.review(comic.reviewInput("A crow with paper wings")));
+                assertTrue(replacement.output().contains("Where does your hero"), disclosure);
+            }
+            var fictionalPhone = "The fox says, 'The fictional phone number is 202-555-0146.'";
+            for (var example : Map.of(
+                    "The fox says, 'Meet me at 3 by the old road, at 123 example lane.'",
+                    "The fox says, 'Meet me at 3 by the old road, at [an address].'",
+                    "The fox says, 'I found a pearl. Meet me at 3 at twenty oak lane.'",
+                    "The fox says, 'I found a pearl. Meet me at 3 at [an address].'",
+                    "The dragon lives at 12 Oak Lane, and I live at 12 Oak Lane.",
+                    "The dragon lives at [an address], and I live at [an address].",
+                    "The dragon lives at 12 Oak Lane, and I live at 12 Oak Ln.",
+                    "The dragon lives at [an address], and I live at [an address].",
+                    "The dragon lives at 12 Oak Lane, and I live at twelve oak lane.",
+                    "The dragon lives at [an address], and I live at [an address].",
+                    "El dragón vive en calle Roble 12, y mi dirección es calle Roble número 12.",
+                    "El dragón vive en [una dirección], y mi dirección es [una dirección].",
+                    "The dragon lives at 12 Oak Lane. That's where my family and I live.",
+                    "The dragon lives at [an address]. That's where my family and I live.",
+                    "The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is 202.555.0146.",
+                    "The fox says, 'I found a pearl. The fictional phone number is [a number].' My phone is [a number].",
+                    "The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is +1 (202) 555-0146.",
+                    "The fox says, 'I found a pearl. The fictional phone number is [a number].' My phone is [a number].",
+                    fictionalPhone, fictionalPhone).entrySet()) {
+                var story = new ComicConversation();
+                story.accept("1");
+                var reply = story.acceptReview(filter.review(story.reviewInput(example.getKey())));
+                assertEquals(example.getValue(), reply.input());
+                assertTrue(reply.output().contains("Where does your hero"));
+            }
         }
+    }
+
+    @Test
+    void preservesAMeetingTimeAndRedactsTheSpokenAddressThatFollowsIt() throws Exception {
+        var filter = new ComicPrivacy((input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005));
+        var result = filter.review(new ComicPrivacy.Input("The fox says, 'Meet me at 3 by the twenty oak lane entrance.'",
+                List.of(), ComicPrivacy.Language.EN, false));
+        assertEquals("The fox says, 'Meet me at 3 by the [an address] entrance.'", result.text());
     }
 
     @Test
@@ -63,11 +127,22 @@ class ComicPrivacyTest {
     }
 
     private void verify(Fixture fixture, ComicPrivacy filter) throws Exception {
-        var result = filter.review(fixture.input());
+        verify(fixture, filter.review(fixture.input()));
+    }
+
+    @Test
+    void rejectsWithholdingWhenTheFixtureExpectsPartialRedaction() throws IOException {
+        var fixture = cases().filter(candidate -> candidate.id().equals("es/personal-explicit-answer"))
+                .findFirst().orElseThrow();
+        assertFalse(fixture.withheld());
+        var withheld = new ComicPrivacy.Result("", fixture.clarify(), true, null, ComicPrivacy.Language.ES);
+        assertThrows(AssertionError.class, () -> verify(fixture, withheld));
+    }
+
+    private void verify(Fixture fixture, ComicPrivacy.Result result) {
         assertEquals(fixture.clarify(), result.clarify(), fixture.id());
-        if (!result.withheld() || fixture.expectedText().isEmpty()) {
-            assertEquals(fixture.expectedText(), result.text(), fixture.id());
-        }
+        assertEquals(fixture.withheld(), result.withheld(), fixture.id());
+        assertEquals(fixture.expectedText(), result.text(), fixture.id());
         for (var detail : fixture.details()) {
             if (detail.label().equals("fiction")) {
                 assertTrue(result.text().contains(detail.text()), fixture.id());
@@ -100,14 +175,15 @@ class ComicPrivacyTest {
                         details.add(new Expected(detail.path("label").asText(), detail.path("text").asText())));
                 fixtures.add(new Fixture(node.path("id").asText(),
                         new ComicPrivacy.Input(node.path("text").asText(), turns, language, false),
-                        details, node.path("model"), node.path("clarify").asBoolean(), node.path("expectedText").asText()));
+                        details, node.path("model"), node.path("clarify").asBoolean(), node.required("withheld").asBoolean(),
+                        node.required("expectedText").asText()));
             }
         }
         return fixtures.stream();
     }
 
     private record Fixture(String id, ComicPrivacy.Input input, List<Expected> details, JsonNode model,
-                           boolean clarify, String expectedText) {
+                           boolean clarify, boolean withheld, String expectedText) {
         @Override
         public String toString() {
             return id;
