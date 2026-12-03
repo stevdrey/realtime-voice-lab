@@ -1751,16 +1751,21 @@ class RealtimeVoiceLabAppTest {
                 menu.getItems().getFirst().fire();
                 detail.setText("sample@example.invalid");
                 save.fire();
-                assertEquals("", detail.getText());
+                assertEquals("sample@example.invalid", detail.getText(), "A rejected edit keeps the draft");
+                assertTrue(detail.isVisible());
                 var feedback = (Label) scene.lookup("#storyboard-feedback");
+                assertTrue(feedback.isVisible());
                 assertTrue(feedback.getText().contains("kept private"));
                 scene.getRoot().applyCss();
                 scene.getRoot().layout();
                 assertEquals(feedback.getText(), ((Text) feedback.lookup(".text")).getText(),
                         "The minimum-size workspace must render the full privacy notice");
                 assertTrue(undo.isDisabled());
+                ((Button) scene.lookup("#storyboard-cancel")).fire();
+                assertFalse(feedback.isVisible(), "Cancelling clears feedback from an earlier edit");
 
                 menu.getItems().getFirst().fire();
+                assertFalse(feedback.isVisible());
                 detail.setText("Unsubmitted revision");
                 connectButton(stage).fire();
                 assertFalse(board.isVisible());

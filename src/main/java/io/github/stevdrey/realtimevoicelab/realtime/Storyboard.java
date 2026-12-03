@@ -8,6 +8,8 @@ import java.util.List;
 /** In-memory story and bounded revision history, owned by one Comic Creator activation. */
 public final class Storyboard {
     public static final int MAX_TEXT_CHARS = 240;
+    /** Redaction placeholders can lengthen reviewed text beyond the raw input limit. */
+    static final int MAX_STORED_CHARS = 512;
     static final int MAX_ITEMS = 64;
     static final int MAX_UNDO = 20;
 
@@ -74,6 +76,7 @@ public final class Storyboard {
         APPLIED(""),
         INVALID_TEXT("Use a short, made-up story detail."),
         WITHHELD("That detail was kept private. Try a different made-up detail."),
+        REVIEW_UNAVAILABLE("The story check didn't finish. Try saving again."),
         INVALID_TARGET("Select an existing character, scene, panel, or line."),
         INVALID_SPEAKER("Choose a character to speak this line."),
         DUPLICATE_CHARACTER("Give each character a different description."),
@@ -224,14 +227,16 @@ public final class Storyboard {
     }
 
     private Outcome validateText(Kind kind, long id, long speakerId, String text) {
-        if (text == null || text.isBlank() || text.length() > MAX_TEXT_CHARS) {
+        if (text == null || text.isBlank() || text.length() > MAX_STORED_CHARS) {
             return Outcome.INVALID_TEXT;
         }
         if (kind == Kind.DIALOGUE ? !(find(speakerId) instanceof Character) : speakerId != 0) {
             return Outcome.INVALID_SPEAKER;
         }
+        var name = ComicConversation.canonical(text).strip();
         if (kind == Kind.CHARACTER && current.siblings(kind, 0).stream()
-                .anyMatch(item -> item.id() != id && item.text().equalsIgnoreCase(text))) {
+                .anyMatch(item -> item.id() != id
+                        && ComicConversation.canonical(item.text()).strip().equalsIgnoreCase(name))) {
             return Outcome.DUPLICATE_CHARACTER;
         }
         return Outcome.APPLIED;

@@ -2,7 +2,7 @@ package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.StoryboardView;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
@@ -42,8 +42,13 @@ public final class StoryboardController {
     @FXML private Button save;
     @FXML private Label feedback;
 
-    private BiConsumer<State, Edit> revise;
+    private static final String STALE = "The story changed. Review it and try again.";
+
+    private BiPredicate<State, Edit> revise;
     private State rendered;
+    // Feedback belongs to the operator's latest submission, not to earlier outcomes.
+    private boolean awaiting;
+    private String message = "";
     private Kind editorKind;
     private Item editorTarget;
 
@@ -71,7 +76,7 @@ public final class StoryboardController {
         });
     }
 
-    void attach(BiConsumer<State, Edit> revise) {
+    void attach(BiPredicate<State, Edit> revise) {
         this.revise = revise;
     }
 
@@ -95,12 +100,32 @@ public final class StoryboardController {
             }
         }
         actions.setVisible(view != null && view.finished() && !editor.isVisible());
-        actions.setDisable(view != null && view.reviewing());
-        String message = view == null ? "" : view.reviewing() && view.finished()
-                ? "Checking story detail…" : view.outcome().feedback();
-        feedback.setText(message);
-        feedback.setVisible(!message.isEmpty() && !editor.isVisible());
+        boolean reviewing = view != null && view.reviewing();
+        actions.setDisable(reviewing);
+        editor.setDisable(reviewing);
+        if (view == null) {
+            awaiting = false;
+            message = "";
+        } else if (awaiting && !reviewing) {
+            awaiting = false;
+            message = view.outcome().feedback();
+        }
+        showFeedback(awaiting && reviewing ? "Checking story detail…" : message);
         updateActions();
+    }
+
+    private void showFeedback(String text) {
+        feedback.setText(text);
+        feedback.setVisible(!text.isEmpty());
+    }
+
+    private void submit(Edit edit) {
+        awaiting = true;
+        if (!revise.test(rendered, edit)) {
+            awaiting = false;
+            message = STALE;
+            showFeedback(message);
+        }
     }
 
     private List<Row> rows(State state) {
@@ -173,7 +198,8 @@ public final class StoryboardController {
                         .ifPresent(speaker::setValue);
             }
         }
-        feedback.setVisible(false);
+        message = "";
+        showFeedback(message);
         actions.setVisible(false);
         editor.setVisible(true);
         detail.requestFocus();
@@ -190,15 +216,16 @@ public final class StoryboardController {
                 ? new Storyboard.Add(editorKind, editorKind == Kind.CHARACTER || editorKind == Kind.SCENE || parent == null
                         ? 0 : parent.id(), speakerId, detail.getText())
                 : new Storyboard.Revise(editorTarget.id(), speakerId, detail.getText());
-        cancel();
-        revise.accept(rendered, edit);
+        // An applied edit changes the state and closes the editor; a rejected one keeps the draft.
+        submit(edit);
     }
 
     @FXML
     private void cancel() {
         closeEditor();
         actions.setVisible(true);
-        feedback.setVisible(!feedback.getText().isEmpty());
+        message = "";
+        showFeedback(message);
         items.requestFocus();
     }
 
@@ -217,7 +244,7 @@ public final class StoryboardController {
     private void move(Direction direction) {
         var item = selectedItem();
         if (item != null) {
-            revise.accept(rendered, new Storyboard.Move(item.id(), direction));
+            submit(new Storyboard.Move(item.id(), direction));
         }
     }
 
@@ -225,13 +252,13 @@ public final class StoryboardController {
     private void removeItem() {
         var item = selectedItem();
         if (item != null) {
-            revise.accept(rendered, new Storyboard.Remove(item.id()));
+            submit(new Storyboard.Remove(item.id()));
         }
     }
 
     @FXML
     private void undo() {
-        revise.accept(rendered, new Storyboard.Undo());
+        submit(new Storyboard.Undo());
     }
 
     private record Row(Item item, String heading) {}

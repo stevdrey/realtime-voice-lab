@@ -236,8 +236,9 @@ public final class WorkspaceController {
     private void initialize() {
         eventInspector.managedProperty().bind(eventInspector.visibleProperty());
         storyboardController.attach((expected, edit) -> {
-            session.reviseStoryboard(expected, edit);
+            boolean accepted = session.reviseStoryboard(expected, edit);
             renderSession();
+            return accepted;
         });
         settingsOverlay.managedProperty().bind(settingsOverlay.visibleProperty());
         sceneRoot.heightProperty().addListener((observable, previous, height) ->

@@ -237,6 +237,12 @@ class ComicConversationTest {
                     new Storyboard.Revise(panel.id(), 0, "Email me at fox@example.invalid")));
             assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
             assertSame(original, session.workspace().storyboard().state());
+            for (var contact : List.of("Call two zero two five five five zero one four six",
+                    "The fox lives at 12 Oak Lane")) {
+                assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, contact)));
+                assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome(), contact);
+                assertSame(original, session.workspace().storyboard().state());
+            }
             assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, "The fox flies home")));
             var revised = session.workspace().storyboard().state();
             assertEquals("The fox flies home", revised.items().getLast().text());

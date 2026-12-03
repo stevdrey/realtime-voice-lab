@@ -234,6 +234,15 @@ final class ComicConversation {
         }
     }
 
+    /** Without the local model, revisions follow the same rules as outline answers. */
+    void applyRulesRevision(Storyboard.TextEdit edit, ComicPrivacy.Input input) {
+        if (hasPrivateDetails(canonical(input.text()))) {
+            rejectRevision(Storyboard.Outcome.WITHHELD);
+        } else {
+            applyRevisionReview(edit, ComicPrivacyWorker.reviewRules(input));
+        }
+    }
+
     private String reviewableText(String text) {
         if (text.length() > Storyboard.MAX_TEXT_CHARS) {
             return null;
@@ -247,7 +256,7 @@ final class ComicConversation {
                 || ComicPrivacyPatterns.containsSpokenContact(cased);
     }
 
-    private static String canonical(String idea) {
+    static String canonical(String idea) {
         return FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
                 .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
                 .replaceAll("(?U)\\s+", " ").strip();

@@ -60,9 +60,11 @@ class StoryboardTest {
         assertRejected(INVALID_SPEAKER, new Storyboard.Add(DIALOGUE, panel, moon, "Hello!"));
         assertRejected(INVALID_SPEAKER, new Storyboard.Revise(panel, fox, "Hello!"));
         assertRejected(INVALID_TEXT, new Storyboard.Revise(panel, 0, "  "));
-        assertRejected(INVALID_TEXT, new Storyboard.Revise(panel, 0, "x".repeat(Storyboard.MAX_TEXT_CHARS + 1)));
+        assertRejected(INVALID_TEXT, new Storyboard.Revise(panel, 0, "x".repeat(Storyboard.MAX_STORED_CHARS + 1)));
         assertRejected(NO_CHANGE, new Storyboard.Revise(panel, 0, "A lantern goes out"));
         assertRejected(DUPLICATE_CHARACTER, new Storyboard.Add(CHARACTER, 0, 0, "PAPER FOX"));
+        assertRejected(DUPLICATE_CHARACTER, new Storyboard.Add(CHARACTER, 0, 0, "Ｐａｐｅｒ fox"));
+        assertRejected(DUPLICATE_CHARACTER, new Storyboard.Add(CHARACTER, 0, 0, "Paper\u200B fox "));
         assertRejected(INVALID_ORDER, new Storyboard.Move(panel, EARLIER));
         assertRejected(NO_UNDO, new Storyboard.Undo());
 

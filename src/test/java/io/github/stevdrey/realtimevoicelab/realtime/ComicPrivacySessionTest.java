@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongFunction;
 
@@ -530,6 +531,60 @@ class ComicPrivacySessionTest {
             assertTrue(session.reviseStoryboard(board.state(), new Storyboard.Undo()));
             assertEquals(original.items(), session.workspace().storyboard().state().items());
             assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void seedsAnAcceptedIdeaEvenWhenRedactionMakesItLonger() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.05, 0.90, 0.05))) {
+            start(session);
+            var suffix = ". My nickname is Qi.";
+            var idea = "A fox" + " far".repeat((Storyboard.MAX_TEXT_CHARS - 5 - suffix.length()) / 4) + suffix;
+            assertTrue(idea.length() <= Storyboard.MAX_TEXT_CHARS);
+            assertTrue(session.sendText(idea));
+            awaitReview(session, changes);
+            var hero = session.workspace().storyboard().state().items().getFirst().text();
+            assertTrue(hero.endsWith("My nickname is [a name]."), hero);
+            assertTrue(hero.length() > Storyboard.MAX_TEXT_CHARS);
+            assertTrue(last(session).output().contains("Where does your hero"));
+        }
+    }
+
+    @Test
+    void reportsATimedOutRevisionAsUnavailable() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var reviewDeadline = new AtomicReference<CompletableFuture<Void>>();
+        var blocking = new AtomicBoolean();
+        try (var session = session(changes, nanos -> {
+            var timer = new CompletableFuture<Void>();
+            if (nanos == RealtimeSession.COMIC_REVIEW_TIMEOUT.toNanos()) {
+                reviewDeadline.set(timer);
+            }
+            return timer;
+        }, (input, detail) -> {
+            if (blocking.get()) {
+                entered.countDown();
+                release.await(5, TimeUnit.SECONDS);
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            blocking.set(true);
+            assertTrue(session.reviseStoryboard(original,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(reviewDeadline.get().completeExceptionally(new TimeoutException()));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.REVIEW_UNAVAILABLE, session.workspace().storyboard().outcome());
+            assertSame(original, session.workspace().storyboard().state());
+        } finally {
+            release.countDown();
         }
     }
 
