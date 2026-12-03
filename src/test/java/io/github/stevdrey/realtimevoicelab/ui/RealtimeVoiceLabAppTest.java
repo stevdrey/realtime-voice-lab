@@ -1847,6 +1847,17 @@ class RealtimeVoiceLabAppTest {
                     "The storyboard should show the sanitized revision", Duration.ofSeconds(15));
             onFxThread(() -> {
                 var scene = stage.getScene();
+                var list = (ListView<?>) scene.lookup("#storyboard-items");
+                list.getSelectionModel().selectFirst();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                ((TextField) scene.lookup("#storyboard-detail")).setText("Captain Nova");
+                ((Button) scene.lookup("#storyboard-save")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> storyboardShows(stage.getScene(), "Captain Nova"),
+                    "The character edit should preserve the fictional name", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var scene = stage.getScene();
                 connectButton(stage).fire();
                 assertTrue(scene.getRoot().lookupAll(".conversation-turn").isEmpty());
                 assertTrue(((ListView<?>) scene.lookup("#storyboard-items")).getItems().isEmpty());

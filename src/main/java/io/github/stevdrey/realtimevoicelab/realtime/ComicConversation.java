@@ -218,7 +218,11 @@ final class ComicConversation {
         if (cased == null) {
             return null;
         }
-        return new ComicPrivacy.Input(idea, List.of(), ComicPrivacy.Language.detect(cased),
+        List<ComicPrivacy.Turn> editorContext = storyboard.targetsCharacter(edit)
+                ? List.of(new ComicPrivacy.Turn("assistant", "What is the fictional character's name?",
+                        ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME))
+                : List.of();
+        return new ComicPrivacy.Input(idea, editorContext, ComicPrivacy.Language.detect(cased),
                 containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased));
     }
 

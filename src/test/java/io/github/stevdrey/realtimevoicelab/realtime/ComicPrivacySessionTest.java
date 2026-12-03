@@ -533,6 +533,50 @@ class ComicPrivacySessionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void acceptsFictionalCharacterEditsAndStillWithholdsPersonalDetails(boolean usePrivacyWorker) throws Exception {
+        var changes = new Semaphore(0);
+        ComicPrivacy.Judge judge = usePrivacyWorker ? (input, detail) -> new ComicPrivacy.Scores(0, 0, 1) : null;
+        try (var session = session(changes, timer -> new CompletableFuture<>(), judge)) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var character = original.items().getFirst();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(character.id(), 0, "Captain Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var renamed = session.workspace().storyboard().state();
+            assertEquals(new Storyboard.Character(character.id(), "Captain Nova"), renamed.items().getFirst());
+
+            assertTrue(session.reviseStoryboard(renamed, new Storyboard.Revise(character.id(), 0, "Captain Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.NO_CHANGE, session.workspace().storyboard().outcome());
+            assertSame(renamed, session.workspace().storyboard().state());
+
+            assertTrue(session.reviseStoryboard(renamed, new Storyboard.Add(Storyboard.Kind.CHARACTER, 0, 0, "Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var withNewCharacter = session.workspace().storyboard().state();
+            assertEquals("Nova", withNewCharacter.items().getLast().text());
+
+            for (var disclosure : List.of("My real name is Sample Person", "Me llamo Persona Prueba",
+                    "sample@example.invalid", "202-555-0147")) {
+                assertTrue(session.reviseStoryboard(withNewCharacter,
+                        new Storyboard.Revise(character.id(), 0, disclosure)));
+                awaitStoryboardReview(session, changes);
+                assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome(), disclosure);
+                assertSame(withNewCharacter, session.workspace().storyboard().state());
+            }
+
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(withNewCharacter, new Storyboard.Revise(panel.id(), 0, "Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
+            assertSame(withNewCharacter, session.workspace().storyboard().state());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
     @Test
     void cancelsARevisionWhenTheStoryEndsAndRejectsConcurrentEdits() throws Exception {
         var changes = new Semaphore(0);

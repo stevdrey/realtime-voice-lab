@@ -103,6 +103,13 @@ public final class Storyboard {
         return current;
     }
 
+    boolean targetsCharacter(TextEdit edit) {
+        return switch (edit) {
+            case Add add -> add.kind() == Kind.CHARACTER;
+            case Revise revise -> find(revise.id()) instanceof Character;
+        };
+    }
+
     Outcome seed(Add add) {
         return apply(add, add.text(), false);
     }
