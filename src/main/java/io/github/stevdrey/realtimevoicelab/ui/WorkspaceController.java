@@ -204,6 +204,8 @@ public final class WorkspaceController {
 
     @FXML
     private EventInspectorController eventInspectorController;
+    @FXML private Region eventInspector;
+    @FXML private StoryboardController storyboardController;
 
     @FXML private Label latencyValue;
     @FXML private Label elapsedValue;
@@ -232,6 +234,11 @@ public final class WorkspaceController {
 
     @FXML
     private void initialize() {
+        eventInspector.managedProperty().bind(eventInspector.visibleProperty());
+        storyboardController.attach((expected, edit) -> {
+            session.reviseStoryboard(expected, edit);
+            renderSession();
+        });
         settingsOverlay.managedProperty().bind(settingsOverlay.visibleProperty());
         sceneRoot.heightProperty().addListener((observable, previous, height) ->
                 root.pseudoClassStateChanged(COMPACT_HEIGHT, height.doubleValue() < COMPACT_WORKSPACE_HEIGHT));
@@ -670,6 +677,9 @@ public final class WorkspaceController {
         if (eventInspectorController != null) {
             eventInspectorController.render(List.of());
         }
+        if (storyboardController != null) {
+            storyboardController.render(null);
+        }
         renderedTurns = List.of();
     }
 
@@ -768,6 +778,9 @@ public final class WorkspaceController {
         }
         boolean vad = settings.values().effectiveTurnDetection().automatic();
         renderAudio(workspace.microphone(), workspace.speaker(), mode, vad, settings.applying());
+        var board = workspace.storyboard();
+        eventInspector.setVisible(!comic || board == null);
+        storyboardController.render(board);
         renderConversation(workspace.turns(), mode, vad, restricted, comic);
         renderMetrics(workspace);
         boolean toyAvailable = settings.values().workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE;

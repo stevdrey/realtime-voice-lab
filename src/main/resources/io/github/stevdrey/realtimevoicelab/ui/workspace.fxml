@@ -97,7 +97,10 @@
                                 styleClass="text-action"/>
                     </HBox>
                 </VBox>
-                <fx:include fx:id="eventInspector" source="event-inspector.fxml"/>
+                <StackPane minWidth="260">
+                    <fx:include fx:id="eventInspector" source="event-inspector.fxml"/>
+                    <fx:include fx:id="storyboard" source="storyboard.fxml"/>
+                </StackPane>
             </SplitPane>
 
             <StackPane styleClass="waveform">

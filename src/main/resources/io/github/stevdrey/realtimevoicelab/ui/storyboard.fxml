@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ListView?>
+<?import javafx.scene.control.MenuButton?>
+<?import javafx.scene.control.MenuItem?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox fx:id="root" id="storyboard" xmlns="http://javafx.com/javafx/27" xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="io.github.stevdrey.realtimevoicelab.ui.StoryboardController"
+      visible="false" styleClass="lab-panel, storyboard">
+    <Label text="STORYBOARD" styleClass="panel-title" labelFor="${items}"/>
+    <FlowPane fx:id="actions" styleClass="storyboard-actions" visible="false">
+        <MenuButton id="storyboard-add" text="Add" styleClass="text-action" accessibleText="Add story item">
+            <items>
+                <MenuItem text="Character" onAction="#addCharacter"/>
+                <MenuItem text="Scene" onAction="#addScene"/>
+                <MenuItem fx:id="addPanel" text="Panel in selected scene" onAction="#addPanel"/>
+                <MenuItem fx:id="addDialogue" text="Dialogue in selected panel" onAction="#addDialogue"/>
+            </items>
+        </MenuButton>
+        <MenuButton fx:id="itemActions" id="storyboard-edit" text="Edit item" styleClass="text-action">
+            <items>
+                <MenuItem text="Revise text" onAction="#reviseItem"/>
+                <MenuItem fx:id="moveEarlier" text="Move earlier" onAction="#moveEarlier"/>
+                <MenuItem fx:id="moveLater" text="Move later" onAction="#moveLater"/>
+                <MenuItem text="Remove" onAction="#removeItem"/>
+            </items>
+        </MenuButton>
+        <Button fx:id="undo" id="storyboard-undo" text="Undo" accessibleText="Undo story revision"
+                styleClass="text-action" onAction="#undo"/>
+    </FlowPane>
+    <ListView fx:id="items" id="storyboard-items" accessibleText="Story items" minHeight="32" VBox.vgrow="ALWAYS">
+        <placeholder>
+            <Label text="Your story ideas will appear here." wrapText="true" styleClass="empty-message"/>
+        </placeholder>
+    </ListView>
+    <VBox fx:id="editor" visible="false" spacing="4">
+        <Label fx:id="editorLabel" labelFor="${detail}"/>
+        <TextField fx:id="detail" id="storyboard-detail" promptText="Use a made-up story detail" onAction="#save"/>
+        <ComboBox fx:id="speaker" id="storyboard-speaker" promptText="Choose a speaker" accessibleText="Dialogue speaker"
+                  minWidth="0" prefWidth="160" maxWidth="Infinity"/>
+        <HBox styleClass="composer-actions">
+            <Button fx:id="save" id="storyboard-save" text="Save" styleClass="text-action" onAction="#save"/>
+            <Button id="storyboard-cancel" text="Cancel" styleClass="text-action" onAction="#cancel"/>
+        </HBox>
+    </VBox>
+    <Label fx:id="feedback" id="storyboard-feedback" visible="false" wrapText="true" styleClass="caption"/>
+</VBox>

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
@@ -509,6 +510,76 @@ class ComicPrivacySessionTest {
             assertEquals(DISCONNECTED, session.status().state());
             assertTrue(session.workspace().turns().isEmpty());
             assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void revisesTheStoryboardOnlyWithSanitizedText() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.05, 0.90, 0.05))) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0,
+                    "The fox flies home. My nickname is pale river test.")));
+            awaitStoryboardReview(session, changes);
+            var board = session.workspace().storyboard();
+            assertEquals(Storyboard.Outcome.APPLIED, board.outcome());
+            assertEquals("The fox flies home. My nickname is [a name].", board.state().items().getLast().text());
+            assertTrue(session.reviseStoryboard(board.state(), new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void cancelsARevisionWhenTheStoryEndsAndRejectsConcurrentEdits() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var cancelled = new CountDownLatch(1);
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (input, detail) -> {
+            entered.countDown();
+            try {
+                new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                cancelled.countDown();
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(session.workspace().storyboard().reviewing());
+            assertSame(original, session.workspace().storyboard().state());
+            assertFalse(session.reviseStoryboard(original, new Storyboard.Remove(panel.id())));
+
+            session.disconnect();
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            assertNull(session.workspace().storyboard());
+            session.connectSelected(OFF);
+            assertTrue(session.workspace().storyboard().state().items().isEmpty());
+            assertFalse(session.workspace().storyboard().reviewing());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    private void completeStoryboard(RealtimeSession session, Semaphore changes) throws InterruptedException {
+        start(session);
+        for (var input : List.of("A fox", "Moon garden", "A bridge breaks", "The fox folds a boat", "Home safely")) {
+            assertTrue(session.sendText(input));
+            awaitStoryboardReview(session, changes);
+        }
+        assertTrue(session.workspace().storyboard().finished());
+    }
+
+    private void awaitStoryboardReview(RealtimeSession session, Semaphore changes) throws InterruptedException {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (session.workspace().storyboard().reviewing()) {
+            assertTrue(changes.tryAcquire(Math.max(0, limit - System.nanoTime()), TimeUnit.NANOSECONDS));
         }
     }
 

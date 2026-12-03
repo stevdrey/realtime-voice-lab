@@ -426,3 +426,34 @@
 .metric-value {
     -fx-font-weight: 600;
 }
+
+.storyboard-actions {
+    -fx-hgap: 4px;
+    -fx-vgap: 4px;
+}
+
+.storyboard .list-view .list-cell {
+    -fx-padding: 4px 8px;
+    -fx-border-color: transparent;
+}
+
+.storyboard .list-cell:filled:selected {
+    -fx-background-color: -rv-divider;
+}
+
+.storyboard .list-cell:filled:focused {
+    -fx-border-color: -rv-focus;
+}
+
+.storyboard-panel-item {
+    -fx-padding: 0 0 0 12px;
+}
+
+.storyboard-dialogue-item {
+    -fx-padding: 0 0 0 24px;
+}
+
+.storyboard-item-heading {
+    -fx-text-fill: -rv-heading;
+    -fx-font-weight: bold;
+}

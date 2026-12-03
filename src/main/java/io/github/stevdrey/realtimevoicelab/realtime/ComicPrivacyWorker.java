@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit;
 
 /** One worker per application session manager, with a lazily initialized local model. */
 final class ComicPrivacyWorker implements AutoCloseable {
+    private static final ComicPrivacy RULES_ONLY = new ComicPrivacy(
+            (input, detail) -> new ComicPrivacy.Scores(0, 0, 1));
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(), Thread.ofPlatform().daemon().name("rvl-comic-privacy").factory());
     private final ComicPrivacy policy;
@@ -29,6 +31,14 @@ final class ComicPrivacyWorker implements AutoCloseable {
     }
 
     ComicPrivacy.Result review(ComicPrivacy.Input input) {
+        return review(policy, input);
+    }
+
+    static ComicPrivacy.Result reviewRules(ComicPrivacy.Input input) {
+        return review(RULES_ONLY, input);
+    }
+
+    private static ComicPrivacy.Result review(ComicPrivacy policy, ComicPrivacy.Input input) {
         try {
             return policy.review(input);
         } catch (InterruptedException interrupted) {
