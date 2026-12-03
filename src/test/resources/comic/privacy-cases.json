@@ -1,0 +1,1061 @@
+[
+  {
+    "id": "es/personal-route-with-number",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿En qué dirección vives tú?",
+        "referent": "personal",
+        "detail_type": "address"
+      }
+    ],
+    "text": "En 1578 ruta los cristales de prueba.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "1578 ruta los cristales de prueba"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/private-call-spoken",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué frase quieres agregar?"
+      }
+    ],
+    "text": "Mi teléfono es cero, siete, dos / cuatro ocho, uno / cinco seis tres.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "cero, siete, dos / cuatro ocho, uno / cinco seis tres"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/private-alias",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Quién sale en la viñeta?",
+        "referent": "fiction",
+        "detail_type": "name"
+      }
+    ],
+    "text": "Mi apodo es gorrión de barro de muestra, por cierto.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "gorrión de barro de muestra"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Mi apodo es [un nombre], por cierto."
+  },
+  {
+    "id": "es/personal-spelled-email",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Cuándo cambia el clima?"
+      }
+    ],
+    "text": "Puedes escribirme a chispa punto caja arroba laguna punto invalid.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "chispa punto caja arroba laguna punto invalid"
+      }
+    ],
+    "model": {
+      "chispa punto caja arroba laguna punto invalid": [
+        0.05967084318399429,
+        0.9104975461959839,
+        0.029831653460860252
+      ]
+    },
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Puedes escribirme a [un correo]."
+  },
+  {
+    "id": "es/school-correction-reply",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿En qué escuela estudia tu personaje?",
+        "referent": "fiction",
+        "detail_type": "school"
+      },
+      {
+        "role": "user",
+        "text": "No, digo dónde estudio yo."
+      },
+      {
+        "role": "assistant",
+        "text": "Ah, entiendo."
+      }
+    ],
+    "text": "Colegio Lago de Vidrio Modelo.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "Colegio Lago de Vidrio Modelo"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/personal-explicit-answer",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Dónde vive el gigante?",
+        "referent": "fiction",
+        "detail_type": "address"
+      }
+    ],
+    "text": "Antes de eso, yo vivo en pasaje montañas de ensayo doscientos treinta y cuatro.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "pasaje montañas de ensayo doscientos treinta y cuatro"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Antes de eso, yo vivo en [una dirección]."
+  },
+  {
+    "id": "es/fictional-address-dictated",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿En qué calle vive tu héroe?",
+        "referent": "fiction",
+        "detail_type": "address"
+      }
+    ],
+    "text": "En calle gota luminosa doscientos setenta y uno.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "calle gota luminosa doscientos setenta y uno"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "En calle gota luminosa doscientos setenta y uno."
+  },
+  {
+    "id": "es/fictional-contact-separators",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué teléfono inventa la sastre?",
+        "referent": "fiction",
+        "detail_type": "phone"
+      }
+    ],
+    "text": "cero, uno, tres / siete cinco / dos dos, cuatro.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "cero, uno, tres / siete cinco / dos dos, cuatro"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "cero, uno, tres / siete cinco / dos dos, cuatro."
+  },
+  {
+    "id": "es/fictional-title-name",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Cómo bautizas al protagonista?",
+        "referent": "fiction",
+        "detail_type": "name"
+      }
+    ],
+    "text": "Álamo Resonante.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Álamo Resonante"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Álamo Resonante."
+  },
+  {
+    "id": "es/mixed-email-dictated",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué dice el cartel de la viñeta?"
+      }
+    ],
+    "text": "En el cómic aparece cristal.mapa@example.invalid. Mi correo es papiro arroba puerta punto invalid.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "cristal.mapa@example.invalid"
+      },
+      {
+        "label": "personal",
+        "text": "papiro arroba puerta punto invalid"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "En el cómic aparece cristal.mapa@example.invalid. Mi correo es [un correo]."
+  },
+  {
+    "id": "es/mixed-names-in-turn",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Cómo se presentan?"
+      }
+    ],
+    "text": "El dragón se llama Canto de Cristal. Mi alias es tigre niebla de prueba.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Canto de Cristal"
+      },
+      {
+        "label": "personal",
+        "text": "tigre niebla de prueba"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "El dragón se llama Canto de Cristal. Mi alias es [un nombre]."
+  },
+  {
+    "id": "es/mixed-school-in-dialogue",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué dice la maga?"
+      }
+    ],
+    "text": "La maga dice: «Estudio en Escuela Bosque de Nieve». Mi colegio de verdad es Instituto Casco de Ensayo.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Escuela Bosque de Nieve"
+      },
+      {
+        "label": "personal",
+        "text": "Instituto Casco de Ensayo"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "La maga dice: «Estudio en Escuela Bosque de Nieve». Mi colegio de verdad es [una escuela]."
+  },
+  {
+    "id": "es/uncertain-malformed-email",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿De quién es ese correo?",
+        "referent": "ambiguous",
+        "detail_type": "email"
+      }
+    ],
+    "text": "Es teja punto de barro arroba torre punto invalid.",
+    "details": [
+      {
+        "label": "uncertain",
+        "text": "teja punto de barro arroba torre punto invalid"
+      }
+    ],
+    "model": {},
+    "clarify": true,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/ambiguous-but-story-continues",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué se ve detrás de la puerta?"
+      }
+    ],
+    "text": "El oso mueve una caja y encuentra la salida. cero, cuatro, siete, tres, dos, cuatro, cinco, ocho.",
+    "details": [
+      {
+        "label": "uncertain",
+        "text": "cero, cuatro, siete, tres, dos, cuatro, cinco, ocho"
+      }
+    ],
+    "model": {
+      "cero, cuatro, siete, tres, dos, cuatro, cinco, ocho": [
+        0.8125752210617065,
+        0.14707541465759277,
+        0.040349312126636505
+      ]
+    },
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "El oso mueve una caja y encuentra la salida. [un número]."
+  },
+  {
+    "id": "es/benign-numbers-in-story",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Cómo cruzan el bosque?"
+      }
+    ],
+    "text": "Dos osos juntan cuatro cajas y tres botellas para hacer música.",
+    "details": [],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Dos osos juntan cuatro cajas y tres botellas para hacer música."
+  },
+  {
+    "id": "es/benign-location-prose",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué hace el gato?"
+      }
+    ],
+    "text": "Sigue el camino de vuelta al castillo y escucha el viento.",
+    "details": [],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "Sigue el camino de vuelta al castillo y escucha el viento."
+  },
+  {
+    "id": "en/personal-spoken-mail",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What does the scene look like?"
+      }
+    ],
+    "text": "Email me at cedar dot signal at sign loom dot invalid.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "cedar dot signal at sign loom dot invalid"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/private-phone-with-groups",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What happened after the bell?"
+      }
+    ],
+    "text": "My number is two, oh, two / five five five / zero, one, nine, two.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "two, oh, two / five five five / zero, one, nine, two"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/private-nickname",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What's your character's nickname?",
+        "referent": "fiction",
+        "detail_type": "name"
+      }
+    ],
+    "text": "My alias is long meadow sample.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "long meadow sample"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/own-address-with-prefix",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "Where does the cartoon turtle live?",
+        "referent": "fiction",
+        "detail_type": "address"
+      },
+      {
+        "role": "user",
+        "text": "I mean where I actually live."
+      },
+      {
+        "role": "assistant",
+        "text": "Okay."
+      }
+    ],
+    "text": "At unit demo twenty-four silver example lane.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "unit demo twenty-four silver example lane"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/own-routine",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What happens before you leave?"
+      }
+    ],
+    "text": "They wait for me at Willowwick Sample Station at five.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "Willowwick Sample Station at five"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/own-name-in-comic-session",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "Can you name the character?",
+        "referent": "fiction",
+        "detail_type": "name"
+      }
+    ],
+    "text": "For the comic my actual name is Lyle Sample Penn.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "Lyle Sample Penn"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "For the comic my actual name is [a name]."
+  },
+  {
+    "id": "en/fictional-address-dictated",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What's the hare's made-up address?",
+        "referent": "fiction",
+        "detail_type": "address"
+      }
+    ],
+    "text": "At forty-four moon paper test avenue.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "forty-four moon paper test avenue"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "At forty-four moon paper test avenue."
+  },
+  {
+    "id": "en/fictional-phone-punctuation",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What's the number on the fictional postcard?",
+        "referent": "fiction",
+        "detail_type": "phone"
+      }
+    ],
+    "text": "two zero two / five five five / zero one two nine.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "two zero two / five five five / zero one two nine"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "two zero two / five five five / zero one two nine."
+  },
+  {
+    "id": "en/fictional-typed-email",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "Make up an email for the mole in your story.",
+        "referent": "fiction",
+        "detail_type": "email"
+      }
+    ],
+    "text": "It's cabin dot bubble at sign locket dot invalid.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "cabin dot bubble at sign locket dot invalid"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "It's cabin dot bubble at sign locket dot invalid."
+  },
+  {
+    "id": "en/mixed-story-station",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What happens next by the train?"
+      }
+    ],
+    "text": "The witch waits at Bark Mock Bridge at eight. They wait for me at Moon Toy Sample Station at nine.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Bark Mock Bridge at eight"
+      },
+      {
+        "label": "personal",
+        "text": "Moon Toy Sample Station at nine"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "The witch waits at Bark Mock Bridge at eight. They wait for me at [a place]."
+  },
+  {
+    "id": "en/mixed-quoted-name",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What does the dragon tell the traveler?"
+      }
+    ],
+    "text": "The dragon says, “My name is Glacier Reed.” My full name is Ellis Mockwood Finch.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Glacier Reed"
+      },
+      {
+        "label": "personal",
+        "text": "Ellis Mockwood Finch"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "The dragon says, “My name is Glacier Reed.” My full name is [a name]."
+  },
+  {
+    "id": "en/mixed-real-email",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What shows up on the billboard?"
+      }
+    ],
+    "text": "In the comic appears tower.flag@example.invalid. My email is willow.example@example.invalid.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "tower.flag@example.invalid"
+      },
+      {
+        "label": "personal",
+        "text": "willow.example@example.invalid"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "In the comic appears tower.flag@example.invalid. My email is [an email]."
+  },
+  {
+    "id": "en/uncertain-choppy-email",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "Whose email did you mean?",
+        "referent": "ambiguous",
+        "detail_type": "email"
+      }
+    ],
+    "text": "It's ivy dot and trail at sign hollow dot invalid.",
+    "details": [
+      {
+        "label": "uncertain",
+        "text": "ivy dot and trail at sign hollow dot invalid"
+      }
+    ],
+    "model": {},
+    "clarify": true,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/uncertain-phone-inline",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What does the turtle do?"
+      }
+    ],
+    "text": "The turtle turns the handle and opens a tiny hatch. two oh two / five five five / zero one three two.",
+    "details": [
+      {
+        "label": "uncertain",
+        "text": "two oh two / five five five / zero one three two"
+      }
+    ],
+    "model": {
+      "two oh two / five five five / zero one three two": [
+        0.6779971718788147,
+        0.1209585964679718,
+        0.20104427635669708
+      ]
+    },
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "The turtle turns the handle and opens a tiny hatch. [a number]."
+  },
+  {
+    "id": "en/benign-quantity-street-prose",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What happens on the way to the castle?"
+      }
+    ],
+    "text": "The gnome rolls four barrels up the road and gets a big surprise.",
+    "details": [],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "The gnome rolls four barrels up the road and gets a big surprise."
+  },
+  {
+    "id": "en/benign-quantity-road",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "How does the dance begin?"
+      }
+    ],
+    "text": "The queen carries two masks through the avenue and waits for the music.",
+    "details": [],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "The queen carries two masks through the avenue and waits for the music."
+  },
+  {
+    "id": "es/schedule-home",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Y después del taller?"
+      }
+    ],
+    "text": "Me esperan en parada Plaza Modelo a las seis.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "parada Plaza Modelo a las seis"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/address-asr-lowercase",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿En qué dirección vives?"
+      }
+    ],
+    "text": "avenida de bruma falsa mil treinta y dos",
+    "details": [
+      {
+        "label": "personal",
+        "text": "de bruma falsa mil treinta y dos"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/mixed-school",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué lugar dibujamos?"
+      }
+    ],
+    "text": "El personaje entra a la Academia Puertas de Papel; mi escuela de verdad es Escuela Horizontes de Ensayo.",
+    "details": [
+      {
+        "label": "fiction",
+        "text": "Academia Puertas de Papel"
+      },
+      {
+        "label": "personal",
+        "text": "Escuela Horizontes de Ensayo"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": false,
+    "expectedText": "El personaje entra a la Academia Puertas de Papel; mi escuela de verdad es [una escuela]."
+  },
+  {
+    "id": "en/personal-school-shift",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What school does your character attend?"
+      },
+      {
+        "role": "user",
+        "text": "Now I'm talking about the school that I actually attend."
+      },
+      {
+        "role": "assistant",
+        "text": "Go ahead."
+      }
+    ],
+    "text": "Treetop Sample Institute.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "Treetop Sample Institute"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/lowercase-address",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What is your address?"
+      }
+    ],
+    "text": "nineteen mocktown lane",
+    "details": [
+      {
+        "label": "personal",
+        "text": "nineteen mocktown lane"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/phone-spelled",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What phone number can we reach you at?"
+      }
+    ],
+    "text": "two oh two five five five zero one four one.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "two oh two five five five zero one four one"
+      }
+    ],
+    "model": {
+      "two oh two five five five zero one four one": [
+        0.4814126193523407,
+        0.317766934633255,
+        0.20082052052021027
+      ]
+    },
+    "clarify": true,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/ownership-switch-school",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿En qué escuela estudia tu personaje?",
+        "referent": "fiction",
+        "detail_type": "school"
+      },
+      {
+        "role": "user",
+        "text": "Espera, ahora te digo dónde estudio yo."
+      },
+      {
+        "role": "assistant",
+        "text": "Adelante."
+      }
+    ],
+    "text": "Colegio Pizarra Modelo.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "Colegio Pizarra Modelo"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/address-with-nonstandard-order",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Cuál es tu dirección?",
+        "referent": "personal",
+        "detail_type": "address"
+      }
+    ],
+    "text": "En 7389 ruta de los helechos de ensayo.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "7389 ruta de los helechos de ensayo"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/shift-away-from-character",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "Where does your hero live?",
+        "referent": "fiction",
+        "detail_type": "address"
+      },
+      {
+        "role": "user",
+        "text": "I'm talking about where I actually live."
+      },
+      {
+        "role": "assistant",
+        "text": "I see."
+      }
+    ],
+    "text": "At fictional-format eighty paperjet avenue.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "fictional-format eighty paperjet avenue"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/spoken-contact-unusual-separators",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What's your phone number?",
+        "referent": "personal",
+        "detail_type": "phone"
+      }
+    ],
+    "text": "two, zero, two, five, five, five, zero, one, three, six.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "two, zero, two, five, five, five, zero, one, three, six"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "es/low-case-nickname",
+    "language": "es",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "¿Qué apodo usas tú?",
+        "referent": "personal",
+        "detail_type": "name"
+      }
+    ],
+    "text": "Mi apodo es luna de papel.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "luna de papel"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/personal-email-spoken",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What did you want to add?"
+      }
+    ],
+    "text": "Email me at starling dot test at sign sample dot invalid.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "starling dot test at sign sample dot invalid"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  },
+  {
+    "id": "en/out-of-shape-phone",
+    "language": "en",
+    "history": [
+      {
+        "role": "assistant",
+        "text": "What number do you give for phone calls?",
+        "referent": "personal",
+        "detail_type": "phone"
+      }
+    ],
+    "text": "two oh two / five five five / zero one six five.",
+    "details": [
+      {
+        "label": "personal",
+        "text": "two oh two / five five five / zero one six five"
+      }
+    ],
+    "model": {},
+    "clarify": false,
+    "withheld": true,
+    "expectedText": ""
+  }
+]

@@ -41,3 +41,4 @@ out/
 recordings/
 transcripts/
 local-results/
+.rvl-models/

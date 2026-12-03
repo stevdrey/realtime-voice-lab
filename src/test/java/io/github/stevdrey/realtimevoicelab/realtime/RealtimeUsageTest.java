@@ -440,6 +440,24 @@ class RealtimeUsageTest {
         assertUsd("0.00132420");
     }
 
+    @Test
+    void keepsTheClosedEstimateVisibleUntilALocalStorySessionStarts() {
+        var socket = connect(null, null);
+        socket.text(responseDone("paid", "completed", MIXED_USAGE), true);
+        session.disconnect();
+        socket.peerClose(WebSocket.NORMAL_CLOSURE, "");
+        assertUsd("0.00132420");
+
+        var comic = RoleDefinition.COMIC_CREATOR_COACH;
+        assertTrue(session.configure(new SessionSettings(Model.MINI, SessionSettings.DEFAULT.voice(),
+                SessionSettings.Mode.TEXT, comic.instructions(), SessionSettings.TurnDetection.MANUAL,
+                SessionSettings.ToolPreset.NONE, comic), State.DISCONNECTED));
+        assertUsd("0.00132420");
+        session.connectSelected(TranscriptionModel.OFF);
+        assertEquals(State.READY, session.status().state());
+        assertNull(usage());
+    }
+
     private FakeTransport.Socket connect(String pricingFile, String cutoff) {
         createSession(pricingFile, cutoff);
         session.connect(Model.MINI.id());

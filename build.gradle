@@ -23,11 +23,15 @@ javafx {
 application {
     mainModule = 'io.github.stevdrey.realtimevoicelab'
     mainClass = 'io.github.stevdrey.realtimevoicelab.ui.RealtimeVoiceLabApp'
-    applicationDefaultJvmArgs = ['--enable-native-access=javafx.graphics']
+    applicationDefaultJvmArgs = ['--enable-native-access=javafx.graphics,com.microsoft.onnxruntime,ai.djl.tokenizers',
+                                 '-Dai.djl.offline=true']
 }
 
 dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.22.1'
+    implementation 'com.microsoft.onnxruntime:onnxruntime:1.32.0'
+    implementation 'ai.djl.huggingface:tokenizers:0.40.0'
+    runtimeOnly 'org.slf4j:slf4j-nop:2.0.17'
 
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -39,9 +43,15 @@ tasks.named('test', Test) {
     // Keep headless rendering independent of the developer's desktop and graphics driver.
     systemProperty 'glass.platform', 'Headless'
     systemProperty 'prism.order', 'sw'
+    environment 'DJL_OFFLINE', 'true'
     ['DISPLAY', 'WAYLAND_DISPLAY'].each { environment.remove(it) }
     // Desktop tests use synthetic sessions and bundled rates.
-    ['OPENAI_API_KEY', 'RVL_PRICING_FILE', 'RVL_ESTIMATED_SPEND_LIMIT_USD'].each { environment.remove(it) }
+    ['OPENAI_API_KEY', 'RVL_PRICING_FILE', 'RVL_ESTIMATED_SPEND_LIMIT_USD', 'RVL_COMIC_LAYA_MODEL_DIR'].each {
+        environment.remove(it)
+    }
+    if (providers.gradleProperty('comicLayaUiCheck').isPresent()) {
+        environment 'RVL_COMIC_LAYA_MODEL_DIR', providers.environmentVariable('RVL_COMIC_LAYA_VERIFY_DIR').get()
+    }
 
     // JavaFX loads natives from named modules even when JUnit tests run on the classpath.
     def javafxTestModules = sourceSets.test.runtimeClasspath.filter { it.name.startsWith('javafx-') }
@@ -49,6 +59,6 @@ tasks.named('test', Test) {
     inputs.files(javafxTestModules).withNormalizer(ClasspathNormalizer)
     jvmArgumentProviders.add({
         ['--module-path', javafxTestModules.asPath, '--add-modules', javafxModules.join(','),
-         '--enable-native-access=javafx.graphics']
+             '--enable-native-access=javafx.graphics,ALL-UNNAMED']
     } as CommandLineArgumentProvider)
 }

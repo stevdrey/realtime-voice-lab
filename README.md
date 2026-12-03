@@ -16,9 +16,21 @@ To try voice control, select **Toy workspace and themes** under **Settings → T
 
 The footer shows the latest voice response latency, elapsed session time and estimated Realtime response cost in USD. Hover over **Est. cost** for usage, pricing date, rate limits and exclusions. Input transcription is billed separately. A local pricing file and an optional estimated spend cutoff are documented in [Security and cost](docs/wiki/Security-and-Cost.md). See [RVL-012](../../issues/18).
 
-Use **Settings → Role** to select **Free Conversation**, **English Coach**, or **Restricted Interviewer**. If connected, confirm with **Switch and disconnect**. The app stops the current turn and clears its conversation, draft and toy workspace. Click **Connect** to start a fresh session with the selected role and its permitted tools. See [RVL-023](../../issues/56).
+Use **Settings → Role** to select **Free Conversation**, **English Coach**, **Restricted Interviewer**, or **Comic Creator Coach**. If connected, confirm with **Switch and disconnect**. The app stops the current turn and clears its conversation, draft and toy workspace. Start a fresh session with the selected role and its permitted tools. See [RVL-023](../../issues/56).
 
 Select **Restricted Interviewer** to practice a software engineering interview in text with tools disabled. After connecting, type `start`, then use `answer:` or `clarify:` followed by your message. The app redirects messages outside those forms locally. See [RVL-013 and its test scenarios](docs/wiki/Testing.md#rvl-013-restricted-interviewer-verification).
+
+Select **Comic Creator Coach**, then choose **Start story** on the session button. Pick a story level for ages 5–8 or 9–12 and answer five short questions with fictional ideas. The guide runs locally in text and keeps each idea in the conversation until the story session ends. See [RVL-024](../../issues/57).
+
+To enable Laya for Comic Creator, put `laya-multilingual.int8.onnx` and `tokenizer.json` from the [pinned Apache-2.0 model bundle](https://huggingface.co/Perfica-Dev/laya-multilingual-base-onnx/tree/128871e7d3167d4d091af0cbfa7ed62e17433d0a) in a local directory. The files are about 397 MiB together. For a checkout using the ignored `.rvl-models/laya` directory, launch with:
+
+```sh
+RVL_COMIC_LAYA_MODEL_DIR="$PWD/.rvl-models/laya" ./gradlew --offline run
+```
+
+The application verifies the files before local inference. Comic Creator preserves the surrounding story when it can replace an individual detail. It asks for a made-up replacement when an unclear detail is the entire answer. The role uses its built-in pattern checks when the model directory is unset.
+
+Comic Creator is a local experiment for hands-on exploration with synthetic stories. Its privacy filter combines deterministic checks with optional local Laya inference. See the [tested behavior and research limits](docs/wiki/Testing.md#comic-creator-privacy-experiment) before trying new cases.
 
 Open **Theme** in the app header to apply **Ocean**, save the current appearance under a name, or load a saved profile. Dismiss the dialog with **Close** or **Esc**. **Reset to default** restores the built-in indigo theme and keeps your saved profiles. Saving an existing name updates that profile. Profiles are case-insensitive and stored as versioned JSON under `~/.realtime-voice-lab/themes/`. The app starts with the default theme and you can load any saved profile after restart. Theme changes work during an active session. While VAD is capturing, the dialog offers **Stop listening**.
 

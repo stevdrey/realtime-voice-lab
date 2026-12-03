@@ -6,6 +6,7 @@ import java.net.http.HttpTimeoutException;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongFunction;
@@ -49,6 +51,7 @@ public final class RealtimeSession implements AutoCloseable {
     static final Duration RESPONSE_CORRELATION_TIMEOUT = Duration.ofSeconds(15);
     static final Duration TOOL_OUTPUT_TIMEOUT = Duration.ofSeconds(15);
     static final Duration CANCEL_TIMEOUT = Duration.ofSeconds(5);
+    static final Duration COMIC_REVIEW_TIMEOUT = Duration.ofSeconds(12);
     static final Duration MAX_AUDIO_TIME = Duration.ofSeconds(30);
     static final Duration OPEN_TIMEOUT = Duration.ofSeconds(5);
     static final Duration SPEAKER_CLEANUP_TIMEOUT = Duration.ofSeconds(4);
@@ -145,6 +148,7 @@ public final class RealtimeSession implements AutoCloseable {
     private final Duration closeTimeout;
     private final LongSupplier nanoTime;
     private final SessionPricing pricing;
+    private final ComicPrivacyWorker comicPrivacy;
     // The timer completes exceptionally on expiry. Normal completion cancels the timeout.
     private final LongFunction<CompletableFuture<Void>> scheduleTimeout;
     private final LocalTools localTools = new LocalTools();
@@ -248,7 +252,17 @@ public final class RealtimeSession implements AutoCloseable {
                     LongSupplier nanoTime, LongFunction<CompletableFuture<Void>> scheduleTimeout,
                     MicrophoneCapture microphone, SpeakerPlayback speaker, Runnable eventsChanged,
                     Consumer<Runnable> dispatchWorkspaceTools, SessionPricing pricing, UiMutationHistory layoutHistory) {
+        this(transport, statusChanged, setupTimeout, closeTimeout, nanoTime, scheduleTimeout, microphone, speaker,
+                eventsChanged, dispatchWorkspaceTools, pricing, layoutHistory, configuredComicPrivacy());
+    }
+
+    RealtimeSession(RealtimeTransport transport, Runnable statusChanged, Duration setupTimeout, Duration closeTimeout,
+                    LongSupplier nanoTime, LongFunction<CompletableFuture<Void>> scheduleTimeout,
+                    MicrophoneCapture microphone, SpeakerPlayback speaker, Runnable eventsChanged,
+                    Consumer<Runnable> dispatchWorkspaceTools, SessionPricing pricing, UiMutationHistory layoutHistory,
+                    ComicPrivacyWorker comicPrivacy) {
         this.pricing = pricing;
+        this.comicPrivacy = comicPrivacy;
         this.transport = transport;
         this.microphone = microphone;
         this.speaker = speaker;
@@ -260,6 +274,11 @@ public final class RealtimeSession implements AutoCloseable {
         this.closeTimeout = closeTimeout;
         this.nanoTime = nanoTime;
         this.scheduleTimeout = scheduleTimeout;
+    }
+
+    private static ComicPrivacyWorker configuredComicPrivacy() {
+        var directory = System.getenv("RVL_COMIC_LAYA_MODEL_DIR");
+        return directory == null || directory.isBlank() ? null : new ComicPrivacyWorker(Path.of(directory));
     }
 
     public synchronized Status status() {
@@ -283,8 +302,9 @@ public final class RealtimeSession implements AutoCloseable {
         var micState = ready ? active.micState : MicState.IDLE;
         var output = ready && hasPendingPlayback(active) ? active.output : null;
         var speakerState = ready ? speakerState(active) : SpeakerState.IDLE;
+        var comic = ready ? active.role.comic() : null;
         return new Workspace(status, history.stream().map(ConversationTurn::view).toList(),
-                ready && canStartTurn(active),
+                ready && canStartTurn(active) && (comic == null || !comic.finished()),
                 ready && (input != null && input.vad == null && !input.discard
                         || active.turn != null && active.turn.state != TurnState.CANCELLING || output != null),
                 new MicrophoneView(micState, ready && canStartAudio(active),
@@ -293,7 +313,9 @@ public final class RealtimeSession implements AutoCloseable {
                 new SpeakerView(speakerState, output == null ? 0 : output.level),
                 new SettingsView(settings, active == null || ready && canStartTurn(active),
                         ready && active.settingUpdate != null, ready && active.voiceLocked), toyWorkspace,
-                appearance, active == null ? closedUsage : active.usage.view(), audioLatency);
+                appearance, active == null ? closedUsage
+                        : active.role.definition().localConversation() ? null : active.usage.view(),
+                audioLatency);
     }
 
     public synchronized WorkspaceAppearance appearance() {
@@ -361,7 +383,7 @@ public final class RealtimeSession implements AutoCloseable {
 
     private boolean canStartTurn(Attempt attempt) {
         // Cleanup can still discover unheard audio that needs truncation.
-        return attempt.turn == null && attempt.input == null && attempt.interruption == null
+        return attempt.turn == null && attempt.comicReview == null && attempt.input == null && attempt.interruption == null
                 && attempt.pendingVadTurn == null && (attempt.output == null || attempt.output.drained)
                 && !attempt.writing && attempt.settingUpdate == null;
     }
@@ -381,6 +403,19 @@ public final class RealtimeSession implements AutoCloseable {
         if (status.state() != State.READY || !canStartTurn(attempt)
                 || input == null || input.isBlank() || input.length() > MAX_INPUT_CHARS || !withinSessionTime(attempt)) {
             return false;
+        }
+        var comic = attempt.role.comic();
+        if (comic != null) {
+            if (comic.finished()) {
+                return false;
+            }
+            var reviewInput = comicPrivacy == null ? null : comic.reviewInput(input);
+            if (reviewInput != null) {
+                startComicReview(attempt, reviewInput);
+            } else {
+                appendComicReply(comic.accept(input));
+            }
+            return true;
         }
         if (attempt.role.definition().restrictedInterviewer()) {
             input = input.strip();
@@ -405,6 +440,69 @@ public final class RealtimeSession implements AutoCloseable {
         }
         statusChanged.run();
         return true;
+    }
+
+    private void startComicReview(Attempt attempt, ComicPrivacy.Input input) {
+        var review = new ComicReview(scheduleTimeout.apply(COMIC_REVIEW_TIMEOUT.toNanos()));
+        var language = input.language();
+        review.job = new FutureTask<>(() -> {
+            var result = comicPrivacy.review(input);
+            completeComicReview(attempt, review, result, false);
+            return null;
+        });
+        attempt.comicReview = review;
+        review.deadline.whenComplete((ignored, error) -> {
+            if (error != null) {
+                completeComicReview(attempt, review, ComicPrivacy.Result.unavailable(language), true);
+            }
+        });
+        if (attempt.comicReview == review) {
+            comicPrivacy.execute(review.job);
+            statusChanged.run();
+        }
+    }
+
+    private synchronized void completeComicReview(Attempt attempt, ComicReview review, ComicPrivacy.Result result,
+                                                   boolean timedOut) {
+        if (active != attempt || attempt.comicReview != review || !withinSessionTime(attempt)) {
+            return;
+        }
+        // A timer can expire while its completion callback is waiting for this monitor.
+        if (timedOut || !review.deadline.complete(null)) {
+            result = ComicPrivacy.Result.unavailable(result.language());
+            clearComicReview(attempt, true);
+        } else {
+            clearComicReview(attempt, false);
+        }
+        appendComicReply(attempt.role.comic().acceptReview(result));
+    }
+
+    private void clearComicReview(Attempt attempt, boolean cancel) {
+        var review = attempt.comicReview;
+        if (review != null) {
+            attempt.comicReview = null;
+            review.deadline.complete(null);
+            if (cancel) {
+                comicPrivacy.cancel(review.job);
+            }
+        }
+    }
+
+    private void appendComicReply(ComicConversation.Reply reply) {
+        var last = history.peekLast();
+        if (reply.blocked() && last != null && last.state == TurnState.BLOCKED) {
+            // Refresh one redirect row so repeated redirects stay visible without evicting ideas.
+            history.removeLast();
+        }
+        appendLocalTurn(reply.input(), reply.output(), reply.blocked() ? TurnState.BLOCKED : TurnState.COMPLETED);
+        statusChanged.run();
+    }
+
+    private void appendLocalTurn(String input, String output, TurnState state) {
+        var turn = new ConversationTurn(++turnNumber, input);
+        turn.replaceReplyWithLocalMessage(output);
+        turn.finish(state);
+        appendHistory(turn);
     }
 
     private boolean isInterviewInput(String input) {
@@ -836,7 +934,7 @@ public final class RealtimeSession implements AutoCloseable {
         }
 
         Objects.requireNonNull(transcriptionModel);
-        if (settings.restrictedInterviewer() && transcriptionModel != TranscriptionModel.OFF) {
+        if (settings.role().fixedText() && transcriptionModel != TranscriptionModel.OFF) {
             publish(State.ERROR, Failure.SETTINGS_REJECTED);
             return;
         }
@@ -844,8 +942,9 @@ public final class RealtimeSession implements AutoCloseable {
             publish(State.ERROR, Failure.TRANSCRIPTION_CONFLICT);
             return;
         }
-        var rates = pricing.models().get(settings.model());
-        if (pricing.invalidCutoff() || pricing.cutoff() != null && rates == null) {
+        boolean local = settings.role().localConversation();
+        var rates = local ? null : pricing.models().get(settings.model());
+        if (!local && (pricing.invalidCutoff() || pricing.cutoff() != null && rates == null)) {
             publish(State.ERROR, Failure.SPEND_CONFIGURATION);
             return;
         }
@@ -856,7 +955,9 @@ public final class RealtimeSession implements AutoCloseable {
         history.clear();
         active = attempt;
         attempt.sessionDeadline = scheduleTimeout.apply(MAX_SESSION_TIME.toNanos());
-        startDeadline(attempt, setupTimeout, Failure.TIMEOUT);
+        if (!local) {
+            startDeadline(attempt, setupTimeout, Failure.TIMEOUT);
+        }
         if (active != attempt) {
             return;
         }
@@ -865,6 +966,13 @@ public final class RealtimeSession implements AutoCloseable {
                 sessionExpired(attempt);
             }
         });
+        if (local) {
+            if (active == attempt) {
+                appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                publish(State.READY, null);
+            }
+            return;
+        }
         publish(State.CONNECTING, null);
         if (active != attempt || !withinSessionTime(attempt)) {
             return;
@@ -914,7 +1022,7 @@ public final class RealtimeSession implements AutoCloseable {
         if (!compatibleInput(requested, attempt.transcriptionModel)) {
             return false;
         }
-        if (requested.sameProviderSettings(settings)) {
+        if (settings.role().localConversation() || requested.sameProviderSettings(settings)) {
             // Apply local settings without sending a redundant session.update.
             if (!requested.equals(settings)) {
                 settings = requested;
@@ -946,6 +1054,10 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void beginClose(Attempt attempt, Failure limit) {
+        if (attempt.role.definition().localConversation()) {
+            finish(attempt, limit, false);
+            return;
+        }
         attempt.role.cancel();
         if (attempt.settingUpdate != null && !attempt.settingUpdate.written) {
             finish(attempt, limit, true);
@@ -1043,6 +1155,9 @@ public final class RealtimeSession implements AutoCloseable {
         if (active != null) {
             finish(active, null, true);
         }
+        if (comicPrivacy != null) {
+            comicPrivacy.close();
+        }
         transport.close();
     }
 
@@ -1123,6 +1238,7 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void finish(Attempt attempt, Failure failure, boolean abort) {
+        clearComicReview(attempt, true);
         attempt.role.cancel();
         discardPreview();
         closedElapsed = elapsedTime();
@@ -1136,7 +1252,12 @@ public final class RealtimeSession implements AutoCloseable {
         stopPlayback(attempt);
         finishTurn(attempt, TurnState.INTERRUPTED);
         finishPendingVadTurn(attempt);
-        history.forEach(ConversationTurn::abandonInputTranscript);
+        if (attempt.role.definition().localConversation()) {
+            history.clear();
+            closedUsage = null;
+        } else {
+            history.forEach(ConversationTurn::abandonInputTranscript);
+        }
         if (abort) {
             if (attempt.socket != null) {
                 attempt.socket.abort();
@@ -2508,6 +2629,15 @@ public final class RealtimeSession implements AutoCloseable {
         }
     }
 
+    private static final class ComicReview {
+        private final CompletableFuture<Void> deadline;
+        private FutureTask<Void> job;
+
+        ComicReview(CompletableFuture<Void> deadline) {
+            this.deadline = deadline;
+        }
+    }
+
     private final class Attempt implements WebSocket.Listener {
         private final long startedAt = nanoTime.getAsLong();
         private final TranscriptionModel transcriptionModel;
@@ -2521,6 +2651,7 @@ public final class RealtimeSession implements AutoCloseable {
         private boolean discardingMessage;
         private String sessionId;
         private ConversationTurn turn;
+        private ComicReview comicReview;
         private AudioInput input;
         private AudioOutput output;
         private Interruption interruption;

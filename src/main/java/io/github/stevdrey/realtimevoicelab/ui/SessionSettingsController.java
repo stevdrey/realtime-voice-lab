@@ -105,13 +105,12 @@ public final class SessionSettingsController {
         var current = settings.values();
         model.getItems().setAll(Model.values());
         model.setValue(current.model());
-        model.setDisable(connected);
         voice.getItems().setAll(Voice.values());
         voice.setValue(current.voice());
         mode.getItems().setAll(Mode.values());
         mode.setValue(current.mode());
-        unrestrictedMode = current.restrictedInterviewer() ? SessionSettings.DEFAULT.mode() : current.mode();
-        unrestrictedTools = current.restrictedInterviewer() ? SessionSettings.DEFAULT.toolPreset() : current.toolPreset();
+        unrestrictedMode = current.role().fixedText() ? SessionSettings.DEFAULT.mode() : current.mode();
+        unrestrictedTools = current.role().fixedText() ? SessionSettings.DEFAULT.toolPreset() : current.toolPreset();
         turnDetection.getItems().setAll(TurnDetection.values());
         turnDetection.setValue(current.turnDetection());
         turnDetection.disableProperty().bind(mode.valueProperty().isEqualTo(Mode.TEXT));
@@ -121,10 +120,16 @@ public final class SessionSettingsController {
         showToolPresets(preset.getValue(), current.toolPreset());
         instructions.setText(current.instructions());
         instructions.setTextFormatter(TextInputLimit.formatter(SessionSettings.MAX_INSTRUCTION_CHARS));
-        var restricted = preset.valueProperty().isEqualTo(Preset.RESTRICTED_INTERVIEWER);
+        var local = preset.valueProperty().isEqualTo(Preset.COMIC_CREATOR_COACH);
+        var fixedText = Bindings.createBooleanBinding(() -> preset.getValue().role().fixedText(), preset.valueProperty());
+        if (connected) {
+            model.setDisable(true);
+        } else {
+            model.disableProperty().bind(local);
+        }
         var changingRole = Bindings.createBooleanBinding(
                 () -> preset.getValue().role() != current.role(), preset.valueProperty());
-        voice.disableProperty().bind(voiceLocked.and(changingRole.not()));
+        voice.disableProperty().bind(local.or(voiceLocked.and(changingRole.not())));
         voiceLocked.addListener((observable, previous, locked) -> {
             if (locked && !changingRole.get()) {
                 voice.setValue(current.voice());
@@ -136,21 +141,23 @@ public final class SessionSettingsController {
                 voice.setValue(current.voice());
             }
         });
-        mode.disableProperty().bind(restricted);
-        toolPreset.disableProperty().bind(connected ? restricted.or(changingRole.not()) : restricted);
-        instructions.editableProperty().bind(restricted.not());
+        mode.disableProperty().bind(fixedText);
+        toolPreset.disableProperty().bind(connected ? fixedText.or(changingRole.not()) : fixedText);
+        instructions.editableProperty().bind(fixedText.not());
         preset.valueProperty().addListener((observable, previous, selected) -> {
-            if (selected == Preset.RESTRICTED_INTERVIEWER) {
-                unrestrictedMode = mode.getValue();
-                unrestrictedTools = toolPreset.getValue();
+            if (selected.role().fixedText()) {
+                if (!previous.role().fixedText()) {
+                    unrestrictedMode = mode.getValue();
+                    unrestrictedTools = toolPreset.getValue();
+                }
                 mode.setValue(Mode.TEXT);
-            } else if (previous == Preset.RESTRICTED_INTERVIEWER) {
+            } else if (previous.role().fixedText()) {
                 mode.setValue(unrestrictedMode);
             }
             var preferred = selected.role() == current.role() && connected ? current.toolPreset()
-                    : previous == Preset.RESTRICTED_INTERVIEWER ? unrestrictedTools : toolPreset.getValue();
+                    : previous.role().fixedText() ? unrestrictedTools : toolPreset.getValue();
             showToolPresets(selected, preferred);
-            if (previous != Preset.RESTRICTED_INTERVIEWER) {
+            if (!previous.role().fixedText()) {
                 drafts.put(previous, instructions.getText());
             }
             instructions.setText(drafts.getOrDefault(selected,
@@ -160,9 +167,11 @@ public final class SessionSettingsController {
                 .then("Disconnect and reconnect to change the model, voice, or tool preset.")
                 .otherwise(connected ? "Disconnect and reconnect to change the model or tool preset."
                         : "Saved settings apply when you connect.");
-        var help = Bindings.when(restricted)
-                .then("Restricted Interviewer uses text, fixed instructions, and no tools.")
-                .otherwise(defaultHelp);
+        var help = Bindings.when(local)
+                .then("Comic Creator Coach runs locally. Ideas are cleared when you end the story session.")
+                .otherwise(Bindings.when(fixedText)
+                        .then("Restricted Interviewer uses text, fixed instructions, and no tools.")
+                        .otherwise(defaultHelp));
         if (connected) {
             applyButton.textProperty().bind(Bindings.when(changingRole).then("Switch and disconnect").otherwise("Apply"));
             applyButton.disableProperty().bind(changingRole.not().and(canEdit.not()));
@@ -182,7 +191,7 @@ public final class SessionSettingsController {
             }
         });
         error.managedProperty().bind(error.visibleProperty());
-        resetInstructionsButton.disableProperty().bind(restricted.or(Bindings.createBooleanBinding(
+        resetInstructionsButton.disableProperty().bind(fixedText.or(Bindings.createBooleanBinding(
                 () -> preset.getValue().instructions().equals(instructions.getText()),
                 instructions.textProperty(), preset.valueProperty())));
         stopTurnButton.managedProperty().bind(stopTurnButton.visibleProperty());
@@ -201,10 +210,10 @@ public final class SessionSettingsController {
 
     @FXML
     private void apply() {
-        var requested = preset.getValue() == Preset.RESTRICTED_INTERVIEWER
-                ? SessionSettings.restrictedInterviewer(model.getValue(), voice.getValue())
-                : new SessionSettings(model.getValue(), voice.getValue(), mode.getValue(),
-                        instructions.getText(), turnDetection.getValue(), toolPreset.getValue(), preset.getValue().role());
+        var role = preset.getValue().role();
+        var detection = role.fixedText() ? TurnDetection.MANUAL : turnDetection.getValue();
+        var requested = new SessionSettings(model.getValue(), voice.getValue(), mode.getValue(),
+                instructions.getText(), detection, toolPreset.getValue(), role);
         if (apply.test(requested)) {
             close.run();
         } else {

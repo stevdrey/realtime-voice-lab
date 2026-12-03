@@ -1,0 +1,544 @@
+package io.github.stevdrey.realtimevoicelab.realtime;
+
+import static io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.State.DISCONNECTED;
+import static io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.State.READY;
+import static io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel.OFF;
+import static io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.COMIC_CREATOR_COACH;
+import static io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.DEFAULT;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongFunction;
+
+import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
+import io.github.stevdrey.realtimevoicelab.audio.SpeakerPlayback;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
+import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
+import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutationHistory;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ComicPrivacySessionTest {
+    private static final SessionSettings COMIC = new SessionSettings(DEFAULT.model(), DEFAULT.voice(), Mode.TEXT,
+            COMIC_CREATOR_COACH.instructions(), TurnDetection.MANUAL, ToolPreset.NONE, COMIC_CREATOR_COACH);
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2 bears drive", "Two bears drive", "Two rabbits drive", "3 turtles drive.",
+            "Two rabbits drive and find a cave.",
+            "3 friends walk down the road", "100 robots race down the street.",
+            "Me-Owl says, 'My name is Me-Owl.'", "He-Robot says, 'My name is He-Robot.'",
+            "Meet me at 3 by the old road.", "Meet me at 3 o'clock on the road."})
+    void preservesNarrativeInBothPrivacyConfigurations(String idea) throws Exception {
+        ComicPrivacy.Judge judge = (input, detail) -> new ComicPrivacy.Scores(0.005, 0.99, 0.005);
+        for (var configuredJudge : new ComicPrivacy.Judge[] {null, judge}) {
+            var changes = new Semaphore(0);
+            try (var session = session(changes, timer -> new CompletableFuture<>(), configuredJudge)) {
+                start(session);
+                assertTrue(session.sendText(idea));
+                awaitReview(session, changes);
+                assertEquals(idea, last(session).input());
+                assertTrue(last(session).output().contains("Where does your hero"));
+                assertTrue(session.inspectedEvents().isEmpty());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Meet me at 3 at 123 Example Lane. | 123 Example Lane | Meet me at 3 at [an address].
+            Meet me at 3 at the house on 123 example lane. | 123 example lane | Meet me at 3 at the house on [an address].
+            The fox says, 'Meet me at 3 by the old road, at 123 example lane.' | 123 example lane | The fox says, 'Meet me at 3 by the old road, at [an address].'
+            The fox says, 'I found a pearl. My phone is 202-555-0146.' | 202-555-0146 | The fox says, 'I found a pearl. My phone is [a number].'
+            The fox says, 'I found a pearl. Email me at fox@example.invalid.' | fox@example.invalid | The fox says, 'I found a pearl. Email me at [an email].'
+            The dragon lives at 12 Oak Lane, and I live at 12 Oak Lane. | 12 Oak Lane | The dragon lives at [an address], and I live at [an address].
+            The dragon lives at 12 Oak Lane, and I live at 12 Oak Ln. | 12 Oak | The dragon lives at [an address], and I live at [an address].
+            The dragon lives at 12 Oak Lane, and I live at twelve oak lane. | oak lane | The dragon lives at [an address], and I live at [an address].
+            The dragon lives at 127 Oak Lane, and I live at one hundred and twenty-seven oak lane. | oak lane | The dragon lives at [an address], and I live at [an address].
+            The dragon lives at 12 Oak Lane. That's where my family and I live. | 12 Oak Lane | The dragon lives at [an address]. That's where my family and I live.
+            El dragón vive en calle Roble 12, y mi dirección es calle Roble número 12. | Roble | El dragón vive en [una dirección], y mi dirección es [una dirección].
+            The dragon lives at 12 Oak Lane, Apt. 4, and I live at 12 Oak Ln., unit 4. | 12 Oak | The dragon lives at [an address], and I live at [an address].
+            The dragon lives at 12 Oak Lane, Apt. 4, and I live at 12 Oak Ln., unit 5. | unit 5 | The dragon lives at 12 Oak Lane, Apt. 4, and I live at [an address].
+            The fox says, 'I found a pearl. The fictional address is 12 Oak Lane.' That is also my home. | 12 Oak Lane | The fox says, 'I found a pearl. The fictional address is [an address].' That is also my home.
+            The fox says, 'I found a pearl. Meet me at 3 at twenty oak lane.' | twenty oak lane | The fox says, 'I found a pearl. Meet me at 3 at [an address].'
+            The red fox found a pearl, then says, 'My phone is 202-555-0146.' | 202-555-0146 | The red fox found a pearl, then says, 'My phone is [a number].'
+            The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is 202.555.0146. | 0146 | The fox says, 'I found a pearl. The fictional phone number is [a number].' My phone is [a number].
+            The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is two zero two five five five zero one four six. | 202-555-0146 | The fox says, 'I found a pearl. The fictional phone number is [a number].' My phone is [a number].
+            The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is 202-555-0147. | 202-555-0147 | The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is [a number].
+            The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' My phone is +1 (202) 555-0146. | 0146 | The fox says, 'I found a pearl. The fictional phone number is [a number].' My phone is [a number].
+            The fox says, 'I found a pearl. The fictional phone number is 202-555-0146.' I say, 'My actual phone number is 202-555-0146.' | 0146 | The fox says, 'I found a pearl. The fictional phone number is [a number].' I say, 'My actual phone number is [a number].'
+            The fox says, 'My phone is 202-555-0146.' The owl says, 'I found a pearl.' | 202-555-0146 | The fox says, 'My phone is [a number].' The owl says, 'I found a pearl.'
+            Two rabbits drive and find a cave at twelve oak lane. | twelve oak lane | Two rabbits drive and find a cave at [an address].
+            """)
+    void protectsContactsEvenWithAConfidentFictionScore(String idea, String privateDetail, String sanitized) throws Exception {
+        var reviewed = new AtomicReference<ComicPrivacy.Input>();
+        ComicPrivacy.Judge judge = (input, detail) -> {
+            reviewed.set(input);
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        };
+        for (var configuredJudge : new ComicPrivacy.Judge[] {null, judge}) {
+            var changes = new Semaphore(0);
+            try (var session = session(changes, timer -> new CompletableFuture<>(), configuredJudge)) {
+                start(session);
+                assertTrue(session.sendText(idea));
+                awaitReview(session, changes);
+                if (configuredJudge == null) {
+                    assertEquals("Message withheld", last(session).input());
+                    assertTrue(last(session).output().contains("Who is the hero"));
+                } else {
+                    assertEquals(sanitized, last(session).input());
+                    assertTrue(last(session).output().contains("Where does your hero"));
+                    assertTrue(session.sendText("An owl finds Birch Mock Station at six beside the river."));
+                    awaitReview(session, changes);
+                    assertNotNull(reviewed.get());
+                    assertTrue(reviewed.get().history().stream().anyMatch(turn -> turn.text().equals(sanitized)));
+                    assertFalse(reviewed.get().history().stream().anyMatch(turn -> turn.text().contains(privateDetail)));
+                }
+                assertFalse(session.workspace().turns().toString().contains(privateDetail));
+                assertTrue(session.inspectedEvents().isEmpty());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Me says, 'My name is Sample Person.' | Sample Person
+            Myself says, 'My name is Sample Person.' | Sample Person
+            The fox says, 'My phone is 202-555-0146.' | 202-555-0146
+            The red fox says, 'My phone is 202-555-0146.' | 202-555-0146
+            The fox says, 'My phone is 202-555-0146.' The owl says, 'My phone is 202-555-0147.' | 202-555-
+            The fox says, 'My phone is 202-555-0146,' then the owl says, 'My phone is 202-555-0147.' | 202-555-
+            El zorro dice: «Mi teléfono es 202-555-0146». Luego el búho dice: «Mi teléfono es 202-555-0147». | 202-555-
+            The fox says, 'The fictional phone number is 202-555-0146.' My phone is 202-555-0146. | 202-555-0146
+            The fox says, 'The fictional phone number is 202-555-0146.' I say, 'My actual phone number is 202-555-0146.' | 202-555-0146
+            The fox says, 'Email me at fox@example.invalid.' | fox@example.invalid
+            The fox says, 'Meet me at 123 Example Lane.' | 123 Example Lane
+            Meet me at 123 Example Lane. | 123 Example Lane
+            The fox says, 'The fictional address is 12 Oak Lane.' That is also my home. | 12 Oak Lane
+            """)
+    void disclosureOnlyDialogueDoesNotAdvanceTheStory(String idea, String privateDetail) throws Exception {
+        ComicPrivacy.Judge judge = (input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        for (var configuredJudge : new ComicPrivacy.Judge[] {null, judge}) {
+            var changes = new Semaphore(0);
+            try (var session = session(changes, timer -> new CompletableFuture<>(), configuredJudge)) {
+                start(session);
+                assertTrue(session.sendText(idea));
+                awaitReview(session, changes);
+                assertEquals("Message withheld", last(session).input());
+                assertFalse(last(session).output().contains("Where does your hero"));
+                assertFalse(session.workspace().turns().toString().contains(privateDetail));
+                assertTrue(session.sendText("A crow with paper wings"));
+                awaitReview(session, changes);
+                assertEquals("A crow with paper wings", last(session).input());
+                assertTrue(last(session).output().contains("Where does your hero"));
+                assertTrue(session.inspectedEvents().isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void preservesAnExplicitlyInventedPhoneNumberInCharacterDialogue() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> fail("The phone number is explicitly fictional"))) {
+            start(session);
+            var idea = "The fox says, 'The fictional phone number is 202-555-0146.'";
+            assertTrue(session.sendText(idea));
+            awaitReview(session, changes);
+            assertEquals(idea, last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void preservesAnExplicitlyInventedAddressInCharacterDialogue() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> fail("The address is explicitly fictional"))) {
+            start(session);
+            var idea = "The fox says, 'The fictional address is 123 example lane.'";
+            assertTrue(session.sendText(idea));
+            awaitReview(session, changes);
+            assertEquals(idea, last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+            assertTrue(session.sendText(
+                    "The fox says, 'I found a pearl. The fictional address is 12 oak lane, which is also where I live.'"));
+            awaitReview(session, changes);
+            assertEquals("The fox says, 'I found a pearl. The fictional address is [an address], which is also where I live.'",
+                    last(session).input());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void keepsTheFictionAndAddsOnlySanitizedTextToTheStoryContext() throws Exception {
+        var changes = new Semaphore(0);
+        var submitted = new AtomicReference<ComicPrivacy.Input>();
+        try (var session = session(changes, input -> new CompletableFuture<>(), (input, detail) -> {
+            submitted.set(input);
+            return new ComicPrivacy.Scores(0.05, 0.90, 0.05);
+        })) {
+            start(session);
+            assertTrue(session.sendText("The dragon is called Star Cloud. My nickname is pale river test."));
+            awaitReview(session, changes);
+            assertEquals("The dragon is called Star Cloud. My nickname is [a name].", last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+            assertTrue(session.sendText("An owl finds Birch Mock Station at six beside the river."));
+            awaitReview(session, changes);
+            assertNotNull(submitted.get());
+            assertTrue(submitted.get().history().stream().anyMatch(turn -> turn.text().contains("[a name]")));
+            assertTrue(submitted.get().history().stream().noneMatch(turn -> turn.text().contains("pale river test")));
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void sanitizesCompletePrivateSpansEvenWhenTheTurnContainsFiction() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005))) {
+            start(session);
+            assertTrue(session.sendText("My name is: Zoe, and the dragon lives at 12 Moon Lane."));
+            awaitReview(session, changes);
+            assertEquals("My name is: [a name], and the dragon lives at 12 Moon Lane.", last(session).input());
+            for (var unit : new String[] {"34", "PH2", "PH-2"}) {
+                assertTrue(session.sendText("The dragon flies, and my address is: 12 oak dr, apt " + unit + "."));
+                awaitReview(session, changes);
+                assertEquals("The dragon flies, and my address is: [an address].", last(session).input());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            The dragon lives at 12 Oak Lane, which is also where I live. | 12 Oak Lane | The dragon lives at [an address], which is also where I live.
+            The dragon lives at 12 Oak Lane, which is also where I live with my family. | 12 Oak Lane | The dragon lives at [an address], which is also where I live with my family.
+            The dragon lives at 12 Oak Lane, where I live across the street from my school. | 12 Oak Lane | The dragon lives at [an address], where I live across the street from my school.
+            The dragon lives at 12 Oak Lane. That is also my home. | 12 Oak Lane | The dragon lives at [an address]. That is also my home.
+            El dragón vive en calle Roble 12, donde también vivo yo. | calle Roble 12 | El dragón vive en [una dirección], donde también vivo yo.
+            The dragon lives at 12 Oak Lane, and I live at 38 Maple Street. | 38 Maple Street | The dragon lives at 12 Oak Lane, and I live at [an address].
+            The dragon lives at 12 Oak Lane, my address is 38 Maple Street. | 38 Maple Street | The dragon lives at 12 Oak Lane, my address is [an address].
+            The dragon lives at 12 Oak Lane, where I live across the street at 38 Maple Street. | 38 Maple Street | The dragon lives at 12 Oak Lane, where I live across the street at [an address].
+            El dragón vive en calle Roble 12, donde vivo al otro lado de la calle, en calle Arce 38. | calle Arce 38 | El dragón vive en calle Roble 12, donde vivo al otro lado de la calle, en [una dirección].
+            """)
+    void checksBothSidesOfAnAddressBeforeTreatingItAsFiction(String input, String privateAddress, String expected)
+            throws Exception {
+        var changes = new Semaphore(0);
+        var submitted = new AtomicReference<ComicPrivacy.Input>();
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (review, detail) -> {
+            submitted.set(review);
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            start(session);
+            assertTrue(session.sendText("A crow"));
+            awaitReview(session, changes);
+            assertTrue(session.sendText(input));
+            awaitReview(session, changes);
+            assertEquals(expected, last(session).input());
+            assertTrue(last(session).output().contains("What problem"));
+            assertTrue(session.sendText("An owl finds Birch Mock Station at six beside the river."));
+            awaitReview(session, changes);
+            assertNotNull(submitted.get());
+            assertTrue(submitted.get().history().stream().anyMatch(turn -> turn.text().equals(expected)));
+            assertTrue(submitted.get().history().stream().noneMatch(turn -> turn.text().contains(privateAddress)));
+            assertFalse(session.workspace().turns().toString().contains(privateAddress));
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            My name is ava sofia smith and the dragon flies. | smith | My name is [a name] and the dragon flies.
+            My name is ava sofia and Luna finds a key. | sofia | My name is [a name] and Luna finds a key.
+            Me llamo ana sofia pérez y un dragón vuela. | pérez | Me llamo [un nombre] y un dragón vuela.
+            Me llamo ana sofía y Luna encuentra una llave. | sofía | Me llamo [un nombre] y Luna encuentra una llave.
+            Mi nombre es ana sofía de la cruz y un dragón vuela. | cruz | Mi nombre es [un nombre] y un dragón vuela.
+            Me llamo ana robles y pérez y un dragón vuela. | pérez | Me llamo [un nombre] y un dragón vuela.
+            """)
+    void redactsTheFullLowercaseNameAndKeepsTheStoryClause(String input, String surname, String expected)
+            throws Exception {
+        var changes = new Semaphore(0);
+        var submitted = new AtomicReference<ComicPrivacy.Input>();
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (review, detail) -> {
+            submitted.set(review);
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            start(session);
+            assertTrue(session.sendText(input));
+            awaitReview(session, changes);
+            assertEquals(expected, last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+            assertTrue(session.sendText("An owl finds Birch Mock Station at six beside the river."));
+            awaitReview(session, changes);
+            assertNotNull(submitted.get());
+            assertTrue(submitted.get().history().stream().anyMatch(turn -> turn.text().equals(expected)));
+            assertTrue(submitted.get().history().stream().noneMatch(turn -> turn.text().contains(surname)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "The dragon lives at 12 Moon Lane, and my password:mockprivate.",
+        "The dragon lives at 12 Moon Lane, and my address is an unrecognized address.",
+        "My name is Alex and my phone is 1234567890.",
+        "first.test@example.invalid and second.test@example.invalid",
+        "My phone is 1234567890 / my name is Alex.",
+        "“My phone is 1234567890.”"
+    })
+    void withholdsUncoveredPrivateDataAndAnswersWithNoStoryContent(String disclosure) throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.05, 0.05, 0.90))) {
+            start(session);
+            assertTrue(session.sendText(disclosure));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertFalse(session.workspace().turns().toString().contains(disclosure));
+            assertTrue(session.sendText("A dragon with paper wings"));
+            awaitReview(session, changes);
+            assertTrue(last(session).output().contains("Where does your hero"));
+        }
+    }
+
+    @Test
+    void theWorldPromptDoesNotAuthorizeABareAddressEvenWithAConfidentScore() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005))) {
+            start(session);
+            assertTrue(session.sendText("A crow"));
+            awaitReview(session, changes);
+            assertTrue(session.sendText("12 Oak Lane"));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("What made-up detail"));
+            assertTrue(session.sendText("My character's address is 97 Paper Sky Road."));
+            awaitReview(session, changes);
+            assertEquals("My character's address is 97 Paper Sky Road.", last(session).input());
+            assertTrue(last(session).output().contains("What problem"));
+        }
+    }
+
+    @Test
+    void doesNotCarryAProtagonistNameAttributionIntoTheWorldStage() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005))) {
+            start(session, "2");
+            assertTrue(session.sendText("A crow flies. My full name is: Ava Smith."));
+            awaitReview(session, changes);
+            assertEquals("A crow flies. My full name is: [a name].", last(session).input());
+            assertTrue(session.sendText("Ava Smith"));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("What made-up detail"));
+            assertFalse(session.workspace().turns().toString().contains("Ava Smith"));
+        }
+    }
+
+    @Test
+    void asksOnceWithoutEchoingAnUnclearDetailAndAcceptsAFictionalReplacementAtTheSameStage() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.24, 0.24, 0.52))) {
+            start(session);
+            assertTrue(session.sendText("name.test@example.invalid"));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertEquals(1, last(session).output().chars().filter(c -> c == '?').count());
+            assertFalse(session.workspace().turns().toString().contains("name.test"));
+            assertTrue(session.sendText("A dragon with paper wings"));
+            awaitReview(session, changes);
+            assertEquals("A dragon with paper wings", last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+        }
+    }
+
+    @Test
+    void honorsAnExplicitCorrectionAndNeverEchoesTheFollowingAddress() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.99, 0.005, 0.005))) {
+            start(session);
+            assertTrue(session.sendText("A crow"));
+            awaitReview(session, changes);
+            assertTrue(session.sendText("I mean where I actually live."));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(session.sendText("At 720 Mockfeather Lane."));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("Where does your hero"));
+            assertFalse(session.workspace().turns().toString().contains("Mockfeather"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            I mean where I actually live. | In san jose | In my story, the hero lives in a castle where I live across the street in san jose. | My character lives in a floating castle.
+            I mean where I actually live. | In san jose | In my story, the hero lives in a castle where I live across the street in san jose. | In my story, the hero lives in a floating castle.
+            Ahora quiero hablar de mí. | En san josé | En mi cuento, el héroe vive en un castillo donde vivo al otro lado de la calle en san josé. | Mi personaje vive en un castillo flotante.
+            Ahora quiero hablar de mí. | En san josé | En mi cuento, el héroe vive en un castillo donde vivo al otro lado de la calle en san josé. | En mi cuento, el héroe vive en un castillo flotante.
+            """)
+    void keepsPersonalScopeWhenTheLocationHasNoPatternMatch(String declaration, String location,
+                                                           String storyWithPersonalLocation, String fictional) throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (review, detail) -> fail("A known personal scope must not rely on model inference"))) {
+            start(session);
+            assertTrue(session.sendText("A crow"));
+            awaitReview(session, changes);
+            assertTrue(session.sendText(declaration));
+            awaitReview(session, changes);
+            assertTrue(session.sendText(location));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("What made-up detail"));
+            assertTrue(session.sendText(storyWithPersonalLocation));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(session.sendText(fictional));
+            awaitReview(session, changes);
+            assertEquals(fictional, last(session).input());
+            assertTrue(last(session).output().contains("What problem"));
+            assertFalse(session.workspace().turns().toString().contains(location));
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void anAnswerConsistingOnlyOfAPrivateDisclosureDoesNotAdvanceTheStory() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(),
+                (input, detail) -> fail("The speaker explicitly attributed the nickname"))) {
+            start(session);
+            assertTrue(session.sendText("My nickname is pale river test."));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("Who is the hero"));
+            assertFalse(session.workspace().turns().toString().contains("pale river test"));
+        }
+    }
+
+    @Test
+    void withholdsTheUnfilteredTurnWhenTheModelFails() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, input -> new CompletableFuture<>(), (input, detail) -> {
+            throw new IOException("Model unavailable");
+        })) {
+            start(session);
+            assertTrue(session.sendText("first.test@example.invalid"));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(last(session).output().contains("Who is the hero"));
+            assertFalse(session.workspace().turns().toString().contains("first.test"));
+        }
+    }
+
+    @Test
+    void timesOutAReviewAndRejectsLateResultsAcrossARoleSwitch() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var finished = new CountDownLatch(1);
+        var reviewDeadline = new AtomicReference<CompletableFuture<Void>>();
+        try (var session = session(changes, nanos -> {
+            var timer = new CompletableFuture<Void>();
+            if (nanos == RealtimeSession.COMIC_REVIEW_TIMEOUT.toNanos()) {
+                reviewDeadline.set(timer);
+            }
+            return timer;
+        }, (input, detail) -> {
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                // A native backend may still return a completion after cancellation.
+            } finally {
+                finished.countDown();
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            start(session);
+            assertTrue(session.sendText("slow.test@example.invalid"));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertFalse(session.workspace().canSend());
+            assertFalse(session.sendText("A second idea"));
+            assertFalse(session.workspace().turns().toString().contains("slow.test"));
+            assertTrue(reviewDeadline.get().completeExceptionally(new TimeoutException()));
+            awaitReview(session, changes);
+            assertEquals("Message withheld", last(session).input());
+            assertTrue(session.configure(DEFAULT, READY));
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+            assertEquals(DISCONNECTED, session.status().state());
+            assertTrue(session.workspace().turns().isEmpty());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void switchesRolesWhileTheEvaluationIsStillRunning() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var cancelled = new CountDownLatch(1);
+        try (var session = session(changes, input -> new CompletableFuture<>(), (input, detail) -> {
+            entered.countDown();
+            try {
+                new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                cancelled.countDown();
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            start(session);
+            assertTrue(session.sendText("pending.test@example.invalid"));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(session.configure(DEFAULT, READY));
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            assertEquals(DISCONNECTED, session.status().state());
+            assertTrue(session.workspace().turns().isEmpty());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    private void start(RealtimeSession session) {
+        start(session, "1");
+    }
+
+    private void start(RealtimeSession session, String level) {
+        assertTrue(session.configure(COMIC, DISCONNECTED));
+        session.connectSelected(OFF);
+        assertEquals(READY, session.status().state());
+        assertTrue(session.sendText(level));
+    }
+
+    private RealtimeSession session(Semaphore changes, LongFunction<CompletableFuture<Void>> deadlines,
+                                    ComicPrivacy.Judge judge) {
+        return new RealtimeSession((model, listener) -> fail("Comic Creator must never open a socket"),
+                changes::release, Duration.ofSeconds(15), Duration.ofSeconds(3), System::nanoTime, deadlines,
+                new MicrophoneCapture(), new SpeakerPlayback(), () -> {}, Runnable::run, SessionPricing.load(null, null),
+                new UiMutationHistory(state -> {}), judge == null ? null : new ComicPrivacyWorker(judge));
+    }
+
+    private RealtimeSession.TurnView last(RealtimeSession session) {
+        return session.workspace().turns().getLast();
+    }
+
+    private void awaitReview(RealtimeSession session, Semaphore changes) throws InterruptedException {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!session.workspace().canSend()) {
+            assertTrue(changes.tryAcquire(Math.max(0, limit - System.nanoTime()), TimeUnit.NANOSECONDS));
+        }
+    }
+}
