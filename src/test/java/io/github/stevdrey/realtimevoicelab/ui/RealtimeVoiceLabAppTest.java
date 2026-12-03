@@ -1752,7 +1752,12 @@ class RealtimeVoiceLabAppTest {
                 detail.setText("sample@example.invalid");
                 save.fire();
                 assertEquals("", detail.getText());
-                assertTrue(((Label) scene.lookup("#storyboard-feedback")).getText().contains("kept private"));
+                var feedback = (Label) scene.lookup("#storyboard-feedback");
+                assertTrue(feedback.getText().contains("kept private"));
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertEquals(feedback.getText(), ((Text) feedback.lookup(".text")).getText(),
+                        "The minimum-size workspace must render the full privacy notice");
                 assertTrue(undo.isDisabled());
 
                 menu.getItems().getFirst().fire();

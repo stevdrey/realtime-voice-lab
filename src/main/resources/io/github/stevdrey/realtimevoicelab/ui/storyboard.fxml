@@ -50,5 +50,6 @@
             <Button id="storyboard-cancel" text="Cancel" styleClass="text-action" onAction="#cancel"/>
         </HBox>
     </VBox>
-    <Label fx:id="feedback" id="storyboard-feedback" visible="false" wrapText="true" styleClass="caption"/>
+    <Label fx:id="feedback" id="storyboard-feedback" visible="false" wrapText="true"
+           minWidth="0" minHeight="-Infinity" styleClass="caption"/>
 </VBox>
