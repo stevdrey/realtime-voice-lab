@@ -23,7 +23,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import java.util.function.LongSupplier;
@@ -418,8 +417,7 @@ public final class RealtimeSession implements AutoCloseable {
             }
             var reviewInput = comicPrivacy == null ? null : comic.reviewInput(input);
             if (reviewInput != null) {
-                startComicReview(attempt, reviewInput,
-                        (result, unavailable) -> appendComicReply(comic.acceptReview(result)));
+                startComicReview(attempt, reviewInput, result -> appendComicReply(comic.acceptReview(result)));
             } else {
                 appendComicReply(comic.accept(input));
             }
@@ -461,21 +459,22 @@ public final class RealtimeSession implements AutoCloseable {
             return false;
         }
         if (edit instanceof Storyboard.TextEdit textEdit) {
-            var reviewInput = comic.revisionReview(textEdit);
-            if (reviewInput == null) {
-                comic.rejectRevision(Storyboard.Outcome.INVALID_TEXT);
-            } else if (comicPrivacy != null) {
-                startComicReview(attempt, reviewInput, (result, unavailable) -> {
-                    if (unavailable) {
-                        comic.rejectRevision(Storyboard.Outcome.REVIEW_UNAVAILABLE);
-                    } else {
-                        comic.applyRevisionReview(textEdit, result);
-                    }
-                    statusChanged.run();
-                });
-                return true;
+            var baseline = comic.revisionBaseline(textEdit);
+            if (baseline != null && baseline.equals(textEdit.text())) {
+                comic.revise(edit, baseline);
             } else {
-                comic.applyRulesRevision(textEdit, reviewInput);
+                var reviewInput = comic.revisionReview(textEdit, baseline);
+                if (reviewInput == null) {
+                    comic.rejectRevision(Storyboard.Outcome.INVALID_TEXT);
+                } else if (comicPrivacy != null) {
+                    startComicReview(attempt, reviewInput, result -> {
+                        comic.applyRevisionReview(textEdit, result);
+                        statusChanged.run();
+                    });
+                    return true;
+                } else {
+                    comic.applyRulesRevision(textEdit, reviewInput);
+                }
             }
         } else {
             comic.revise(edit, null);
@@ -485,7 +484,7 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private void startComicReview(Attempt attempt, ComicPrivacy.Input input,
-                                  BiConsumer<ComicPrivacy.Result, Boolean> onReviewed) {
+                                  Consumer<ComicPrivacy.Result> onReviewed) {
         var review = new ComicReview(scheduleTimeout.apply(COMIC_REVIEW_TIMEOUT.toNanos()));
         var language = input.language();
         review.job = new FutureTask<>(() -> {
@@ -507,19 +506,18 @@ public final class RealtimeSession implements AutoCloseable {
 
     private synchronized void completeComicReview(Attempt attempt, ComicReview review, ComicPrivacy.Result result,
                                                    boolean timedOut,
-                                                   BiConsumer<ComicPrivacy.Result, Boolean> onReviewed) {
+                                                   Consumer<ComicPrivacy.Result> onReviewed) {
         if (active != attempt || attempt.comicReview != review || !withinSessionTime(attempt)) {
             return;
         }
         // A timer can expire while its completion callback is waiting for this monitor.
-        boolean unavailable = timedOut || !review.deadline.complete(null);
-        if (unavailable) {
+        if (timedOut || !review.deadline.complete(null)) {
             result = ComicPrivacy.Result.unavailable(result.language());
             clearComicReview(attempt, true);
         } else {
             clearComicReview(attempt, false);
         }
-        onReviewed.accept(result, unavailable);
+        onReviewed.accept(result);
     }
 
     private void clearComicReview(Attempt attempt, boolean cancel) {

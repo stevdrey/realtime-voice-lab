@@ -209,12 +209,20 @@ final class ComicConversation {
         revisionOutcome = outcome;
     }
 
-    ComicPrivacy.Input revisionReview(Storyboard.TextEdit edit) {
-        if (edit.text() == null || edit.text().length() > Storyboard.MAX_TEXT_CHARS) {
+    String revisionBaseline(Storyboard.TextEdit edit) {
+        if (edit instanceof Storyboard.Revise existing) {
+            var item = storyboard.find(existing.id());
+            return item == null ? null : item.text();
+        }
+        return null;
+    }
+
+    ComicPrivacy.Input revisionReview(Storyboard.TextEdit edit, String baseline) {
+        if (edit.text() == null || !withinRevisionLimit(edit.text(), baseline)) {
             return null;
         }
         var idea = edit.text().strip();
-        var cased = reviewableText(idea);
+        var cased = reviewableText(idea, Storyboard.MAX_STORED_CHARS);
         if (cased == null) {
             return null;
         }
@@ -226,11 +234,34 @@ final class ComicConversation {
                 containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased));
     }
 
+    private boolean withinRevisionLimit(String text, String baseline) {
+        if (text.length() <= Storyboard.MAX_TEXT_CHARS) {
+            return true;
+        }
+        if (text.length() > Storyboard.MAX_STORED_CHARS || baseline == null
+                || baseline.length() <= Storyboard.MAX_TEXT_CHARS) {
+            return false;
+        }
+        // Charge the changed span to the raw-input budget, then review the entire resulting text.
+        int start = 0;
+        int sharedLength = Math.min(text.length(), baseline.length());
+        while (start < sharedLength && text.charAt(start) == baseline.charAt(start)) {
+            start++;
+        }
+        int end = text.length();
+        int baselineEnd = baseline.length();
+        while (end > start && baselineEnd > start && text.charAt(end - 1) == baseline.charAt(baselineEnd - 1)) {
+            end--;
+            baselineEnd--;
+        }
+        return end - start <= Storyboard.MAX_TEXT_CHARS;
+    }
+
     void applyRevisionReview(Storyboard.TextEdit edit, ComicPrivacy.Result result) {
-        if (result.withheld()) {
-            rejectRevision(Storyboard.Outcome.WITHHELD);
-        } else {
-            revise(edit, result.text());
+        switch (result.status()) {
+            case ACCEPTED -> revise(edit, result.text());
+            case WITHHELD -> rejectRevision(Storyboard.Outcome.WITHHELD);
+            case UNAVAILABLE -> rejectRevision(Storyboard.Outcome.REVIEW_UNAVAILABLE);
         }
     }
 
@@ -244,7 +275,11 @@ final class ComicConversation {
     }
 
     private String reviewableText(String text) {
-        if (text.length() > Storyboard.MAX_TEXT_CHARS) {
+        return reviewableText(text, Storyboard.MAX_TEXT_CHARS);
+    }
+
+    private String reviewableText(String text, int maxChars) {
+        if (text.length() > maxChars) {
             return null;
         }
         var cased = canonical(text);

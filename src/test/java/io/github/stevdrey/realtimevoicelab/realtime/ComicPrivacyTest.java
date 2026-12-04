@@ -135,7 +135,8 @@ class ComicPrivacyTest {
         var fixture = cases().filter(candidate -> candidate.id().equals("es/personal-explicit-answer"))
                 .findFirst().orElseThrow();
         assertFalse(fixture.withheld());
-        var withheld = new ComicPrivacy.Result("", fixture.clarify(), true, null, ComicPrivacy.Language.ES);
+        var withheld = new ComicPrivacy.Result("", fixture.clarify(), ComicPrivacy.ReviewStatus.WITHHELD,
+                null, ComicPrivacy.Language.ES);
         assertThrows(AssertionError.class, () -> verify(fixture, withheld));
     }
 

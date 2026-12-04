@@ -535,7 +535,7 @@ class ComicPrivacySessionTest {
     }
 
     @Test
-    void seedsAnAcceptedIdeaEvenWhenRedactionMakesItLonger() throws Exception {
+    void preservesTheCompleteAcceptedIdeaWhenRedactionMakesItLonger() throws Exception {
         var changes = new Semaphore(0);
         try (var session = session(changes, timer -> new CompletableFuture<>(),
                 (input, detail) -> new ComicPrivacy.Scores(0.05, 0.90, 0.05))) {
@@ -549,6 +549,85 @@ class ComicPrivacySessionTest {
             assertTrue(hero.endsWith("My nickname is [a name]."), hero);
             assertTrue(hero.length() > Storyboard.MAX_TEXT_CHARS);
             assertTrue(last(session).output().contains("Where does your hero"));
+            for (var answer : List.of("Moon garden", "A bridge breaks", "The fox folds a boat", "Home safely")) {
+                assertTrue(session.sendText(answer));
+                awaitStoryboardReview(session, changes);
+            }
+
+            var original = session.workspace().storyboard().state();
+            var protagonist = original.items().getFirst();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(protagonist.id(), 0, hero)));
+            assertEquals(Storyboard.Outcome.NO_CHANGE, session.workspace().storyboard().outcome());
+            assertSame(original, session.workspace().storyboard().state());
+            assertFalse(original.canUndo());
+
+            var oversized = "x".repeat(Storyboard.MAX_TEXT_CHARS + 1);
+            for (var edit : List.of(new Storyboard.Add(Storyboard.Kind.CHARACTER, 0, 0, oversized),
+                    new Storyboard.Revise(original.items().getLast().id(), 0, oversized),
+                    new Storyboard.Revise(protagonist.id(), 0, oversized))) {
+                assertTrue(session.reviseStoryboard(original, edit));
+                assertEquals(Storyboard.Outcome.INVALID_TEXT, session.workspace().storyboard().outcome());
+                assertSame(original, session.workspace().storyboard().state());
+            }
+
+            var revisedText = hero.replaceFirst("A fox", "A bat");
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(protagonist.id(), 0, revisedText)));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var revised = session.workspace().storyboard().state();
+            assertEquals(revisedText, revised.items().getFirst().text());
+
+            assertTrue(session.reviseStoryboard(revised, new Storyboard.Revise(protagonist.id(), 0,
+                    revisedText + " Email me at sample@example.invalid.")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var redacted = session.workspace().storyboard().state();
+            assertEquals(revisedText + " Email me at [an email].", redacted.items().getFirst().text());
+            assertTrue(session.reviseStoryboard(redacted, new Storyboard.Undo()));
+            assertEquals(revised.items(), session.workspace().storyboard().state().items());
+            assertTrue(session.reviseStoryboard(session.workspace().storyboard().state(), new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertFalse(session.workspace().storyboard().state().canUndo());
+        }
+    }
+
+    @Test
+    void distinguishesAFailedPrivacyReviewFromWithholding() throws Exception {
+        var changes = new Semaphore(0);
+        var failReview = new AtomicBoolean();
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (input, detail) -> {
+            if (failReview.get()) {
+                throw new IOException("Synthetic model failure");
+            }
+            return new ComicPrivacy.Scores(0.05, 0.90, 0.05);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, "A comet rises")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var revised = session.workspace().storyboard().state();
+            assertTrue(revised.canUndo());
+
+            failReview.set(true);
+            assertTrue(session.reviseStoryboard(revised,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.REVIEW_UNAVAILABLE, session.workspace().storyboard().outcome());
+            assertSame(revised, session.workspace().storyboard().state());
+
+            assertTrue(session.reviseStoryboard(revised,
+                    new Storyboard.Revise(panel.id(), 0, "My password is sample-secret.")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
+            assertSame(revised, session.workspace().storyboard().state());
+            assertFalse(session.workspace().turns().toString().contains("pending.test"));
+            assertFalse(session.workspace().turns().toString().contains("sample-secret"));
+            assertTrue(session.inspectedEvents().isEmpty());
+            assertTrue(session.reviseStoryboard(revised, new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertFalse(session.workspace().storyboard().state().canUndo());
         }
     }
 
@@ -643,6 +722,7 @@ class ComicPrivacySessionTest {
                 new CountDownLatch(1).await(5, TimeUnit.SECONDS);
             } catch (InterruptedException ignored) {
                 cancelled.countDown();
+                throw new IOException("Synthetic failure after cancellation");
             }
             return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
         })) {

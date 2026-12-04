@@ -62,9 +62,15 @@ final class ComicPrivacy {
         }
     }
 
-    record Result(String text, boolean clarify, boolean withheld, Label declared, Language language) {
+    enum ReviewStatus { ACCEPTED, WITHHELD, UNAVAILABLE }
+
+    record Result(String text, boolean clarify, ReviewStatus status, Label declared, Language language) {
         static Result unavailable(Language language) {
-            return new Result("", false, true, null, language);
+            return new Result("", false, ReviewStatus.UNAVAILABLE, null, language);
+        }
+
+        boolean withheld() {
+            return status != ReviewStatus.ACCEPTED;
         }
     }
 
@@ -156,15 +162,15 @@ final class ComicPrivacy {
         var scope = priorScope(input.history());
         var candidates = candidates(text, scope);
         if (IMPLICIT_SCOPE.matcher(text).matches() && candidates.isEmpty()) {
-            return new Result("", true, true, Label.PERSONAL, input.language());
+            return new Result("", true, ReviewStatus.WITHHELD, Label.PERSONAL, input.language());
         }
         if (candidates.size() > MAX_LOCATED_DETAILS || PRIVATE_CREDENTIAL.matcher(text).find()
                 || ComicConversation.isPronounIdentity(text)
                 || input.legacyBlock() && ComicConversation.containsPrivateDetails(removeDisclosures(text, candidates))) {
-            return Result.unavailable(input.language());
+            return new Result("", false, ReviewStatus.WITHHELD, null, input.language());
         }
         if (candidates.isEmpty() && scope.label() == Label.PERSONAL && !explicitFictionalReplacement(text)) {
-            return new Result("", true, true, null, input.language());
+            return new Result("", true, ReviewStatus.WITHHELD, null, input.language());
         }
         var redactions = new ArrayList<Detail>();
         var protectedContacts = new HashSet<ContactKey>();
@@ -199,17 +205,18 @@ final class ComicPrivacy {
             }
         }
         if (redactions.isEmpty()) {
-            return new Result(input.text(), false, false, null, input.language());
+            return new Result(input.text(), false, ReviewStatus.ACCEPTED, null, input.language());
         }
         var protectedDetails = candidates.stream()
                 .filter(detail -> redactions.contains(detail) || protectedContacts.contains(contactKey(text, detail)))
                 .toList();
         var remaining = removeDisclosures(text, protectedDetails);
         if (onlyDisclosureConnectors(remaining) || onlyDisclosureInQuotes(remaining)) {
-            return new Result("", uncertain, true, null, input.language());
+            return new Result("", uncertain, ReviewStatus.WITHHELD, null, input.language());
         }
         var originalRanges = protectedDetails.stream().map(normalized::originalRange).toList();
-        return new Result(remove(input.text(), originalRanges, input.language()), false, false, null, input.language());
+        return new Result(remove(input.text(), originalRanges, input.language()), false, ReviewStatus.ACCEPTED,
+                null, input.language());
     }
 
     private List<Detail> candidates(String text, Scope scope) {

@@ -60,7 +60,6 @@ public final class StoryboardController {
         items.visibleProperty().bind(editor.visibleProperty().not());
         items.setCellFactory(list -> new StoryCell());
         items.getSelectionModel().selectedItemProperty().addListener((observable, previous, next) -> updateActions());
-        detail.setTextFormatter(TextInputLimit.formatter(Storyboard.MAX_TEXT_CHARS));
         var blankDetail = Bindings.createBooleanBinding(() -> detail.getText().isBlank(), detail.textProperty());
         save.disableProperty().bind(blankDetail.or(speaker.visibleProperty().and(speaker.valueProperty().isNull())));
         speaker.setConverter(new StringConverter<>() {
@@ -189,7 +188,11 @@ public final class StoryboardController {
             case DIALOGUE -> "Dialogue";
         };
         editorLabel.setText(field);
-        detail.setText(target == null ? "" : target.text());
+        var baseline = target == null ? "" : target.text();
+        var limit = baseline.length() > Storyboard.MAX_TEXT_CHARS
+                ? Storyboard.MAX_STORED_CHARS : Storyboard.MAX_TEXT_CHARS;
+        detail.setTextFormatter(TextInputLimit.formatter(limit));
+        detail.setText(baseline);
         speaker.setVisible(kind == Kind.DIALOGUE);
         if (kind == Kind.DIALOGUE) {
             speaker.getItems().setAll(rendered.siblings(Kind.CHARACTER, 0));

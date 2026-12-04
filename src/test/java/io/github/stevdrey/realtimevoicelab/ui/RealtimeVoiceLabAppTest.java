@@ -36,6 +36,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Preset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
+import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
@@ -1825,17 +1826,23 @@ class RealtimeVoiceLabAppTest {
                 assertTrue(visible.contains("A fox sees [a place] and goes home."), visible.toString());
                 return null;
             });
-            for (var idea : List.of("A bridge breaks", "The fox folds a boat", "Home safely")) {
+            var suffix = ". My nickname is Qi.";
+            var ending = "A fox" + " far".repeat((Storyboard.MAX_TEXT_CHARS - 5 - suffix.length()) / 4) + suffix;
+            var expanded = ending.replace("Qi", "[a name]");
+            assertTrue(expanded.length() > Storyboard.MAX_TEXT_CHARS);
+            for (var idea : List.of("A bridge breaks", "The fox folds a boat", ending)) {
                 onFxThread(() -> {
                     var scene = stage.getScene();
                     ((TextField) scene.lookup("#text-composer")).setText(idea);
                     ((Button) scene.lookup("#send-text")).fire();
                     return null;
                 });
+                var expected = idea.equals(ending) ? expanded : idea;
                 awaitOnFxThread(() -> stage.getScene().getRoot().lookupAll(".conversation-turn .label").stream()
-                                .map(Label.class::cast).anyMatch(label -> label.getText().equals(idea)),
+                                .map(Label.class::cast).anyMatch(label -> label.getText().equals(expected)),
                         "The reviewed idea should appear in the conversation", Duration.ofSeconds(15));
             }
+            var revised = expanded.replaceFirst("A fox", "A bat");
             onFxThread(() -> {
                 var scene = stage.getScene();
                 var list = (ListView<?>) scene.lookup("#storyboard-items");
@@ -1843,6 +1850,23 @@ class RealtimeVoiceLabAppTest {
                 assertTrue(storyboardShows(scene, "A fox sees [a place] and goes home."));
                 list.getSelectionModel().selectLast();
                 ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                var detail = (TextField) scene.lookup("#storyboard-detail");
+                var save = (Button) scene.lookup("#storyboard-save");
+                assertEquals(expanded, detail.getText());
+                save.fire();
+                assertEquals(expanded, detail.getText());
+                assertTrue(scene.lookup("#storyboard-undo").isDisabled());
+                detail.replaceText(0, "A fox".length(), "A bat");
+                assertEquals(revised, detail.getText());
+                save.fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !stage.getScene().lookup("#storyboard-detail").getParent().isVisible(),
+                    "The expanded revision should be applied", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                assertEquals(revised, ((TextField) scene.lookup("#storyboard-detail")).getText());
                 ((TextField) scene.lookup("#storyboard-detail"))
                         .setText("The dragon finds a star. My nickname is pine bark staging.");
                 ((Button) scene.lookup("#storyboard-save")).fire();

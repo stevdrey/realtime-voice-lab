@@ -9,7 +9,7 @@ import java.util.List;
 public final class Storyboard {
     public static final int MAX_TEXT_CHARS = 240;
     /** Redaction placeholders can lengthen reviewed text beyond the raw input limit. */
-    static final int MAX_STORED_CHARS = 512;
+    public static final int MAX_STORED_CHARS = 512;
     static final int MAX_ITEMS = 64;
     static final int MAX_UNDO = 20;
 
@@ -242,7 +242,7 @@ public final class Storyboard {
         return Outcome.APPLIED;
     }
 
-    private Item find(long id) {
+    Item find(long id) {
         return current.items().stream().filter(item -> item.id() == id).findFirst().orElse(null);
     }
 
