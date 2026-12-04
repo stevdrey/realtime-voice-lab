@@ -20,7 +20,9 @@ Use **Settings → Role** to select **Free Conversation**, **English Coach**, **
 
 Select **Restricted Interviewer** to practice a software engineering interview in text with tools disabled. After connecting, type `start`, then use `answer:` or `clarify:` followed by your message. The app redirects messages outside those forms locally. See [RVL-013 and its test scenarios](docs/wiki/Testing.md#rvl-013-restricted-interviewer-verification).
 
-Select **Comic Creator Coach**, then choose **Start story** on the session button. Pick a story level for ages 5–8 or 9–12 and answer five short questions with fictional ideas. The guide runs locally in text and keeps each idea in the conversation until the story session ends. See [RVL-024](../../issues/57).
+Select **Comic Creator Coach**, then choose **Start story** on the session button. Pick a story level for ages 5–8 or 9–12 and answer five short questions with fictional ideas. The guide runs locally in text and adds each accepted idea to the conversation and storyboard. See [RVL-024](../../issues/57).
+
+After the outline is complete, use **Add** or select a row and choose **Edit item** to revise, move, or remove it. Select a scene to add a panel, or select a panel and choose a fictional speaker to add dialogue. **Undo** restores up to 20 recent revisions. **End story session** clears the storyboard and revisions from the workspace. See [RVL-025](../../issues/58).
 
 To enable Laya for Comic Creator, put `laya-multilingual.int8.onnx` and `tokenizer.json` from the [pinned Apache-2.0 model bundle](https://huggingface.co/Perfica-Dev/laya-multilingual-base-onnx/tree/128871e7d3167d4d091af0cbfa7ed62e17433d0a) in a local directory. The files are about 397 MiB together. For a checkout using the ignored `.rvl-models/laya` directory, launch with:
 

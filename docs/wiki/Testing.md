@@ -307,3 +307,19 @@ This is a local prototype for private exploration with synthetic stories. Determ
 The verified scope is the synthetic English and Spanish corpus and the regression cases listed above. Coverage of names, contact formats, indirect ownership, speech-recognition errors and references across turns is incomplete. A candidate the rules fail to locate may never reach the classifier. Ambiguous fictional details can still be withheld. Public use and use with children are outside the verification scope.
 
 For a research follow-up, compare the current filter with a structured contact parser and a lightweight local span detector. Use a separate synthetic test set with fictional, personal and mixed turns in both languages, including speech-like spelling and repeated details. Report personal spans missed, fictional text removed, incorrect story advances, and local latency and memory use. Keep the existing corpus as a regression set.
+
+## RVL-025 Structured storyboard verification
+
+```sh
+env -u OPENAI_API_KEY ./gradlew --offline test \
+  --tests '*StoryboardTest' --tests '*ComicConversationTest' --tests '*ComicPrivacySessionTest' \
+  --tests '*RealtimeVoiceLabAppTest.*Comic*' \
+  --tests '*RealtimeVoiceLabAppTest.rendersAndRevisesTheLocalStoryboardAtMinimumWorkspaceSize'
+env -u OPENAI_API_KEY ./gradlew --offline --no-daemon javaToolchains clean build
+```
+
+The guide records the protagonist as a character, the world as a scene, and the problem, action and ending as three ordered panels. After completing the outline, select a scene to add a panel or a panel to add dialogue. Dialogue refers to an existing fictional character, so renaming a character preserves their lines. Choose **Edit item** to revise, remove or move a selected entry among its siblings. The undo history holds the last 20 accepted edits, and the draft holds up to 64 items. Ending the session, hitting the session limit or switching roles clears the storyboard and undo history.
+
+The domain tests check scene, panel and dialogue ordering, stable IDs, invalid parents and speakers, duplicate characters, dependent deletion and undo. Session tests cover stale and concurrent edits, privacy filtering before a revision appears, and a cancelled review that cannot update a new story. Storyboard edits use the existing local privacy rules. When Laya is disabled, unresolved details are treated as uncertain. The headless JavaFX test uses a fake transport at 760 × 520 and verifies that the operator can add dialogue, reorder a panel, undo, receive feedback for a withheld edit and clear the draft. The model-backed JavaFX test also exercises a revision with the pinned Laya bundle.
+
+For a manual walkthrough, use a made-up story at 1100 × 720 and 760 × 520. Add a dialogue line, then move its panel and confirm the line follows the panel. Undo both changes. Begin another edit and end the story with the editor open. The draft and editor should clear and the Event Inspector should reappear.

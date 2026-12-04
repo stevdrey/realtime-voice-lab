@@ -36,6 +36,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Preset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
+import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
@@ -1680,6 +1681,110 @@ class RealtimeVoiceLabAppTest {
     }
 
     @Test
+    void rendersAndRevisesTheLocalStoryboardAtMinimumWorkspaceSize() throws Exception {
+        var transport = new FakeTransport();
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp().start(stage, transport);
+                var settings = openSettings(stage);
+                this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
+                ((Button) settings.lookup("#apply-settings")).fire();
+                stage.setWidth(760);
+                stage.setHeight(520);
+                return null;
+            });
+            awaitOnFxThread(() -> stage.getScene().getWidth() == 760 && stage.getScene().getHeight() == 520,
+                    "The storyboard workspace did not reach its minimum size");
+            onFxThread(() -> {
+                connectButton(stage).fire();
+                var scene = stage.getScene();
+                var list = (ListView<?>) scene.lookup("#storyboard-items");
+                var board = scene.lookup("#storyboard");
+                assertTrue(board.isVisible());
+                assertFalse(scene.lookup("#event-list").getParent().isVisible());
+                assertTrue(list.getItems().isEmpty());
+                var composer = (TextField) scene.lookup("#text-composer");
+                var send = (Button) scene.lookup("#send-text");
+                for (var idea : List.of("2", "Kite fox", "Moon garden", "The lantern goes out",
+                        "Kite fox finds a star", "The garden shines")) {
+                    composer.setText(idea);
+                    send.fire();
+                }
+                assertEquals(5, list.getItems().size());
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertTrue(list.getHeight() >= 32);
+                assertTrue(list.lookupAll(".label").stream()
+                        .anyMatch(node -> node instanceof Label label && label.getText().equals("Moon garden")));
+                var add = (MenuButton) scene.lookup("#storyboard-add");
+                assertTrue(add.getItems().get(2).isDisable());
+                assertTrue(add.getItems().get(3).isDisable());
+                list.getSelectionModel().select(3);
+                assertFalse(add.getItems().get(3).isDisable());
+                add.getItems().get(3).fire();
+                var speaker = this.<Object>combo(stage, "#storyboard-speaker");
+                var detail = (TextField) scene.lookup("#storyboard-detail");
+                var save = (Button) scene.lookup("#storyboard-save");
+                assertTrue(save.isDisabled());
+                speaker.getSelectionModel().selectFirst();
+                detail.setText("Look at that star!");
+                scene.getRoot().layout();
+                assertTrue(save.getBoundsInParent().getHeight() > 0);
+                assertFalse(save.isDisabled());
+                save.fire();
+                assertEquals(6, list.getItems().size());
+                assertEquals("", detail.getText());
+                list.scrollTo(4);
+                assertTrue(storyboardShows(scene, "Look at that star!"));
+
+                var menu = (MenuButton) scene.lookup("#storyboard-edit");
+                assertFalse(menu.getItems().get(1).isDisable());
+                menu.getItems().get(1).fire();
+                assertEquals(2, list.getSelectionModel().getSelectedIndex());
+                var undo = (Button) scene.lookup("#storyboard-undo");
+                undo.fire();
+                assertEquals(3, list.getSelectionModel().getSelectedIndex());
+                undo.fire();
+                assertEquals(5, list.getItems().size());
+                assertTrue(undo.isDisabled());
+
+                menu.getItems().getFirst().fire();
+                detail.setText("sample@example.invalid");
+                save.fire();
+                assertEquals("sample@example.invalid", detail.getText(), "A rejected edit keeps the draft");
+                assertTrue(detail.isVisible());
+                var feedback = (Label) scene.lookup("#storyboard-feedback");
+                assertTrue(feedback.isVisible());
+                assertTrue(feedback.getText().contains("kept private"));
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertEquals(feedback.getText(), ((Text) feedback.lookup(".text")).getText(),
+                        "The minimum-size workspace must render the full privacy notice");
+                assertTrue(undo.isDisabled());
+                ((Button) scene.lookup("#storyboard-cancel")).fire();
+                assertFalse(feedback.isVisible(), "Cancelling clears feedback from an earlier edit");
+
+                menu.getItems().getFirst().fire();
+                assertFalse(feedback.isVisible());
+                detail.setText("Unsubmitted revision");
+                connectButton(stage).fire();
+                assertFalse(board.isVisible());
+                assertTrue(list.getItems().isEmpty());
+                assertEquals("", detail.getText());
+                assertTrue(scene.lookup("#event-list").getParent().isVisible());
+                assertTrue(transport.attempts.isEmpty());
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "RVL_COMIC_LAYA_MODEL_DIR", matches = ".+")
     void showsFilteredComicTextWithTheLocalLayaModel() throws Exception {
         var transport = new FakeTransport();
@@ -1719,8 +1824,72 @@ class RealtimeVoiceLabAppTest {
                 var visible = stage.getScene().getRoot().lookupAll(".conversation-turn .label").stream()
                         .map(Label.class::cast).map(Label::getText).toList();
                 assertTrue(visible.contains("A fox sees [a place] and goes home."), visible.toString());
+                return null;
+            });
+            var suffix = ". My nickname is Qi.";
+            var ending = "A fox" + " far".repeat((Storyboard.MAX_TEXT_CHARS - 5 - suffix.length()) / 4) + suffix;
+            var expanded = ending.replace("Qi", "[a name]");
+            assertTrue(expanded.length() > Storyboard.MAX_TEXT_CHARS);
+            for (var idea : List.of("A bridge breaks", "The fox folds a boat", ending)) {
+                onFxThread(() -> {
+                    var scene = stage.getScene();
+                    ((TextField) scene.lookup("#text-composer")).setText(idea);
+                    ((Button) scene.lookup("#send-text")).fire();
+                    return null;
+                });
+                var expected = idea.equals(ending) ? expanded : idea;
+                awaitOnFxThread(() -> stage.getScene().getRoot().lookupAll(".conversation-turn .label").stream()
+                                .map(Label.class::cast).anyMatch(label -> label.getText().equals(expected)),
+                        "The reviewed idea should appear in the conversation", Duration.ofSeconds(15));
+            }
+            var revised = expanded.replaceFirst("A fox", "A bat");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var list = (ListView<?>) scene.lookup("#storyboard-items");
+                assertEquals(5, list.getItems().size());
+                assertTrue(storyboardShows(scene, "A fox sees [a place] and goes home."));
+                list.getSelectionModel().selectLast();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                var detail = (TextField) scene.lookup("#storyboard-detail");
+                var save = (Button) scene.lookup("#storyboard-save");
+                assertEquals(expanded, detail.getText());
+                save.fire();
+                assertEquals(expanded, detail.getText());
+                assertTrue(scene.lookup("#storyboard-undo").isDisabled());
+                detail.replaceText(0, "A fox".length(), "A bat");
+                assertEquals(revised, detail.getText());
+                save.fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !stage.getScene().lookup("#storyboard-detail").getParent().isVisible(),
+                    "The expanded revision should be applied", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                assertEquals(revised, ((TextField) scene.lookup("#storyboard-detail")).getText());
+                ((TextField) scene.lookup("#storyboard-detail"))
+                        .setText("The dragon finds a star. My nickname is pine bark staging.");
+                ((Button) scene.lookup("#storyboard-save")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> storyboardShows(stage.getScene(), "The dragon finds a star. My nickname is [a name]."),
+                    "The storyboard should show the sanitized revision", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var list = (ListView<?>) scene.lookup("#storyboard-items");
+                list.getSelectionModel().selectFirst();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                ((TextField) scene.lookup("#storyboard-detail")).setText("Captain Nova");
+                ((Button) scene.lookup("#storyboard-save")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> storyboardShows(stage.getScene(), "Captain Nova"),
+                    "The character edit should preserve the fictional name", Duration.ofSeconds(15));
+            onFxThread(() -> {
+                var scene = stage.getScene();
                 connectButton(stage).fire();
-                assertTrue(stage.getScene().getRoot().lookupAll(".conversation-turn").isEmpty());
+                assertTrue(scene.getRoot().lookupAll(".conversation-turn").isEmpty());
+                assertTrue(((ListView<?>) scene.lookup("#storyboard-items")).getItems().isEmpty());
                 assertTrue(transport.attempts.isEmpty());
                 return null;
             });
@@ -1730,6 +1899,13 @@ class RealtimeVoiceLabAppTest {
                 return null;
             });
         }
+    }
+
+    private boolean storyboardShows(Scene scene, String text) {
+        scene.getRoot().applyCss();
+        scene.getRoot().layout();
+        return scene.lookup("#storyboard-items").lookupAll(".label").stream().map(Label.class::cast)
+                .anyMatch(label -> label.getText().equals(text));
     }
 
     @Test

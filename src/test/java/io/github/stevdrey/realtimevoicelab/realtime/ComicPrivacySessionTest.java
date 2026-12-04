@@ -9,11 +9,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongFunction;
 
@@ -509,6 +511,254 @@ class ComicPrivacySessionTest {
             assertEquals(DISCONNECTED, session.status().state());
             assertTrue(session.workspace().turns().isEmpty());
             assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void revisesTheStoryboardOnlyWithSanitizedText() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.05, 0.90, 0.05))) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0,
+                    "The fox flies home. My nickname is pale river test.")));
+            awaitStoryboardReview(session, changes);
+            var board = session.workspace().storyboard();
+            assertEquals(Storyboard.Outcome.APPLIED, board.outcome());
+            assertEquals("The fox flies home. My nickname is [a name].", board.state().items().getLast().text());
+            assertTrue(session.reviseStoryboard(board.state(), new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void preservesTheCompleteAcceptedIdeaWhenRedactionMakesItLonger() throws Exception {
+        var changes = new Semaphore(0);
+        try (var session = session(changes, timer -> new CompletableFuture<>(),
+                (input, detail) -> new ComicPrivacy.Scores(0.05, 0.90, 0.05))) {
+            start(session);
+            var suffix = ". My nickname is Qi.";
+            var idea = "A fox" + " far".repeat((Storyboard.MAX_TEXT_CHARS - 5 - suffix.length()) / 4) + suffix;
+            assertTrue(idea.length() <= Storyboard.MAX_TEXT_CHARS);
+            assertTrue(session.sendText(idea));
+            awaitReview(session, changes);
+            var hero = session.workspace().storyboard().state().items().getFirst().text();
+            assertTrue(hero.endsWith("My nickname is [a name]."), hero);
+            assertTrue(hero.length() > Storyboard.MAX_TEXT_CHARS);
+            assertTrue(last(session).output().contains("Where does your hero"));
+            for (var answer : List.of("Moon garden", "A bridge breaks", "The fox folds a boat", "Home safely")) {
+                assertTrue(session.sendText(answer));
+                awaitStoryboardReview(session, changes);
+            }
+
+            var original = session.workspace().storyboard().state();
+            var protagonist = original.items().getFirst();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(protagonist.id(), 0, hero)));
+            assertEquals(Storyboard.Outcome.NO_CHANGE, session.workspace().storyboard().outcome());
+            assertSame(original, session.workspace().storyboard().state());
+            assertFalse(original.canUndo());
+
+            var oversized = "x".repeat(Storyboard.MAX_TEXT_CHARS + 1);
+            for (var edit : List.of(new Storyboard.Add(Storyboard.Kind.CHARACTER, 0, 0, oversized),
+                    new Storyboard.Revise(original.items().getLast().id(), 0, oversized),
+                    new Storyboard.Revise(protagonist.id(), 0, oversized))) {
+                assertTrue(session.reviseStoryboard(original, edit));
+                assertEquals(Storyboard.Outcome.INVALID_TEXT, session.workspace().storyboard().outcome());
+                assertSame(original, session.workspace().storyboard().state());
+            }
+
+            var revisedText = hero.replaceFirst("A fox", "A bat");
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(protagonist.id(), 0, revisedText)));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var revised = session.workspace().storyboard().state();
+            assertEquals(revisedText, revised.items().getFirst().text());
+
+            assertTrue(session.reviseStoryboard(revised, new Storyboard.Revise(protagonist.id(), 0,
+                    revisedText + " Email me at sample@example.invalid.")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var redacted = session.workspace().storyboard().state();
+            assertEquals(revisedText + " Email me at [an email].", redacted.items().getFirst().text());
+            assertTrue(session.reviseStoryboard(redacted, new Storyboard.Undo()));
+            assertEquals(revised.items(), session.workspace().storyboard().state().items());
+            assertTrue(session.reviseStoryboard(session.workspace().storyboard().state(), new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertFalse(session.workspace().storyboard().state().canUndo());
+        }
+    }
+
+    @Test
+    void distinguishesAFailedPrivacyReviewFromWithholding() throws Exception {
+        var changes = new Semaphore(0);
+        var failReview = new AtomicBoolean();
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (input, detail) -> {
+            if (failReview.get()) {
+                throw new IOException("Synthetic model failure");
+            }
+            return new ComicPrivacy.Scores(0.05, 0.90, 0.05);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, "A comet rises")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var revised = session.workspace().storyboard().state();
+            assertTrue(revised.canUndo());
+
+            failReview.set(true);
+            assertTrue(session.reviseStoryboard(revised,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.REVIEW_UNAVAILABLE, session.workspace().storyboard().outcome());
+            assertSame(revised, session.workspace().storyboard().state());
+
+            assertTrue(session.reviseStoryboard(revised,
+                    new Storyboard.Revise(panel.id(), 0, "My password is sample-secret.")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
+            assertSame(revised, session.workspace().storyboard().state());
+            assertFalse(session.workspace().turns().toString().contains("pending.test"));
+            assertFalse(session.workspace().turns().toString().contains("sample-secret"));
+            assertTrue(session.inspectedEvents().isEmpty());
+            assertTrue(session.reviseStoryboard(revised, new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertFalse(session.workspace().storyboard().state().canUndo());
+        }
+    }
+
+    @Test
+    void reportsATimedOutRevisionAsUnavailable() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var reviewDeadline = new AtomicReference<CompletableFuture<Void>>();
+        var blocking = new AtomicBoolean();
+        try (var session = session(changes, nanos -> {
+            var timer = new CompletableFuture<Void>();
+            if (nanos == RealtimeSession.COMIC_REVIEW_TIMEOUT.toNanos()) {
+                reviewDeadline.set(timer);
+            }
+            return timer;
+        }, (input, detail) -> {
+            if (blocking.get()) {
+                entered.countDown();
+                release.await(5, TimeUnit.SECONDS);
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            blocking.set(true);
+            assertTrue(session.reviseStoryboard(original,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(reviewDeadline.get().completeExceptionally(new TimeoutException()));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.REVIEW_UNAVAILABLE, session.workspace().storyboard().outcome());
+            assertSame(original, session.workspace().storyboard().state());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void acceptsFictionalCharacterEditsAndStillWithholdsPersonalDetails(boolean usePrivacyWorker) throws Exception {
+        var changes = new Semaphore(0);
+        ComicPrivacy.Judge judge = usePrivacyWorker ? (input, detail) -> new ComicPrivacy.Scores(0, 0, 1) : null;
+        try (var session = session(changes, timer -> new CompletableFuture<>(), judge)) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var character = original.items().getFirst();
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(character.id(), 0, "Captain Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var renamed = session.workspace().storyboard().state();
+            assertEquals(new Storyboard.Character(character.id(), "Captain Nova"), renamed.items().getFirst());
+
+            assertTrue(session.reviseStoryboard(renamed, new Storyboard.Revise(character.id(), 0, "Captain Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.NO_CHANGE, session.workspace().storyboard().outcome());
+            assertSame(renamed, session.workspace().storyboard().state());
+
+            assertTrue(session.reviseStoryboard(renamed, new Storyboard.Add(Storyboard.Kind.CHARACTER, 0, 0, "Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.APPLIED, session.workspace().storyboard().outcome());
+            var withNewCharacter = session.workspace().storyboard().state();
+            assertEquals("Nova", withNewCharacter.items().getLast().text());
+
+            for (var disclosure : List.of("My real name is Sample Person", "Me llamo Persona Prueba",
+                    "sample@example.invalid", "202-555-0147")) {
+                assertTrue(session.reviseStoryboard(withNewCharacter,
+                        new Storyboard.Revise(character.id(), 0, disclosure)));
+                awaitStoryboardReview(session, changes);
+                assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome(), disclosure);
+                assertSame(withNewCharacter, session.workspace().storyboard().state());
+            }
+
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(withNewCharacter, new Storyboard.Revise(panel.id(), 0, "Nova")));
+            awaitStoryboardReview(session, changes);
+            assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
+            assertSame(withNewCharacter, session.workspace().storyboard().state());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
+    void cancelsARevisionWhenTheStoryEndsAndRejectsConcurrentEdits() throws Exception {
+        var changes = new Semaphore(0);
+        var entered = new CountDownLatch(1);
+        var cancelled = new CountDownLatch(1);
+        try (var session = session(changes, timer -> new CompletableFuture<>(), (input, detail) -> {
+            entered.countDown();
+            try {
+                new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                cancelled.countDown();
+                throw new IOException("Synthetic failure after cancellation");
+            }
+            return new ComicPrivacy.Scores(0.99, 0.005, 0.005);
+        })) {
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original,
+                    new Storyboard.Revise(panel.id(), 0, "A spark appears. pending.test@example.invalid")));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(session.workspace().storyboard().reviewing());
+            assertSame(original, session.workspace().storyboard().state());
+            assertFalse(session.reviseStoryboard(original, new Storyboard.Remove(panel.id())));
+
+            session.disconnect();
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            assertNull(session.workspace().storyboard());
+            session.connectSelected(OFF);
+            assertTrue(session.workspace().storyboard().state().items().isEmpty());
+            assertFalse(session.workspace().storyboard().reviewing());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    private void completeStoryboard(RealtimeSession session, Semaphore changes) throws InterruptedException {
+        start(session);
+        for (var input : List.of("A fox", "Moon garden", "A bridge breaks", "The fox folds a boat", "Home safely")) {
+            assertTrue(session.sendText(input));
+            awaitStoryboardReview(session, changes);
+        }
+        assertTrue(session.workspace().storyboard().finished());
+    }
+
+    private void awaitStoryboardReview(RealtimeSession session, Semaphore changes) throws InterruptedException {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (session.workspace().storyboard().reviewing()) {
+            assertTrue(changes.tryAcquire(Math.max(0, limit - System.nanoTime()), TimeUnit.NANOSECONDS));
         }
     }
 

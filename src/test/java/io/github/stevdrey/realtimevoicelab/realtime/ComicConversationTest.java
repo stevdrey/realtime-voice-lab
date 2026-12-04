@@ -34,14 +34,26 @@ class ComicConversationTest {
             start(session);
             assertQuestion(session, "Which story level");
             assertTrue(session.sendText(level));
+            var empty = session.workspace().storyboard();
+            assertFalse(empty.finished());
+            assertTrue(empty.state().items().isEmpty());
+            assertFalse(session.reviseStoryboard(empty.state(),
+                    new Storyboard.Add(Storyboard.Kind.SCENE, 0, 0, "A fictional beach")));
             for (int i = 0; i < ideas.size(); i++) {
                 assertQuestion(session, questions.get(i));
                 assertTrue(session.sendText(ideas.get(i)));
-                assertEquals(ideas.get(i), session.workspace().turns().getLast().input());
+                var progress = session.workspace();
+                assertEquals(ideas.get(i), progress.turns().getLast().input());
+                assertEquals(ideas.subList(0, i + 1),
+                        progress.storyboard().state().items().stream().map(Storyboard.Item::text).toList());
             }
 
             var workspace = session.workspace();
             assertTrue(workspace.turns().getLast().output().contains("You finished"));
+            var storyboard = workspace.storyboard();
+            assertTrue(storyboard.finished());
+            assertFalse(storyboard.state().canUndo());
+            assertEquals(ideas, storyboard.state().items().stream().map(Storyboard.Item::text).toList());
             assertFalse(workspace.canSend());
             assertFalse(workspace.canCancel());
             assertFalse(workspace.microphone().canStart());
@@ -121,6 +133,7 @@ class ComicConversationTest {
             assertTrue(turns.getLast().output().startsWith("Still withheld (65 tries). "), turns.getLast().output());
             assertFalse(turns.stream().anyMatch(turn -> turn.input().contains(input) || turn.output().contains(input)));
             assertQuestion(session, "Who is the hero");
+            assertTrue(session.workspace().storyboard().state().items().isEmpty());
             assertTrue(session.sendText("A fox"));
             assertQuestion(session, "Where does your hero");
             assertTrue(session.sendText("A".repeat(241)));
@@ -195,17 +208,63 @@ class ComicConversationTest {
             session.cancelTurn();
             assertQuestion(session, "What kind of world");
 
+            var beforeExpiry = session.workspace().storyboard().state();
             clock.set(RealtimeSession.MAX_SESSION_TIME.toNanos());
             assertFalse(session.sendText("A floating forest"));
             assertEquals(new RealtimeSession.Status(ERROR, RealtimeSession.Failure.SESSION_LIMIT), session.status());
             assertTrue(session.workspace().turns().isEmpty());
+            assertNull(session.workspace().storyboard());
             session.connectSelected(OFF);
+            assertTrue(session.workspace().storyboard().state().items().isEmpty());
+            assertFalse(session.reviseStoryboard(beforeExpiry, new Storyboard.Undo()));
             assertQuestion(session, "Which story level");
             assertTrue(session.sendText("1"));
             assertTrue(session.configure(DEFAULT, READY));
             assertEquals(DISCONNECTED, session.status().state());
             assertTrue(session.workspace().turns().isEmpty());
             assertEquals(DEFAULT, session.workspace().settings().values());
+        }
+    }
+
+    @Test
+    void authorizesOnlyTheCurrentStoryboardAndFiltersRevisions() {
+        try (var session = new RealtimeSession(NO_TRANSPORT, () -> {})) {
+            start(session);
+            completeStory(session);
+            var original = session.workspace().storyboard().state();
+            var panel = original.items().getLast();
+            assertTrue(session.reviseStoryboard(original,
+                    new Storyboard.Revise(panel.id(), 0, "Email me at fox@example.invalid")));
+            assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome());
+            assertSame(original, session.workspace().storyboard().state());
+            for (var contact : List.of("Call two zero two five five five zero one four six",
+                    "The fox lives at 12 Oak Lane")) {
+                assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, contact)));
+                assertEquals(Storyboard.Outcome.WITHHELD, session.workspace().storyboard().outcome(), contact);
+                assertSame(original, session.workspace().storyboard().state());
+            }
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, "The fox flies home")));
+            var revised = session.workspace().storyboard().state();
+            assertEquals("The fox flies home", revised.items().getLast().text());
+            assertFalse(session.reviseStoryboard(original, new Storyboard.Undo()));
+            assertTrue(session.reviseStoryboard(revised, new Storyboard.Undo()));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+            assertFalse(session.workspace().turns().toString().contains("fox@example.invalid"));
+            assertTrue(session.inspectedEvents().isEmpty());
+
+            session.disconnect();
+            assertNull(session.workspace().storyboard());
+            assertFalse(session.reviseStoryboard(revised, new Storyboard.Undo()));
+            session.connectSelected(OFF);
+            completeStory(session);
+            assertFalse(session.reviseStoryboard(original, new Storyboard.Revise(panel.id(), 0, "Old session")));
+            assertEquals(original.items(), session.workspace().storyboard().state().items());
+        }
+    }
+
+    private void completeStory(RealtimeSession session) {
+        for (var input : List.of("1", "A fox", "Moon garden", "A bridge breaks", "The fox folds a boat", "Home safely")) {
+            assertTrue(session.sendText(input));
         }
     }
 

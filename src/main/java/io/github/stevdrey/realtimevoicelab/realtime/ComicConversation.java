@@ -11,9 +11,8 @@ final class ComicConversation {
     static final String START = """
             Use made-up story details and leave out private information.
             Which story level would you like? Type 1 (ages 5–8) or 2 (ages 9–12).""";
-    private static final String COMPLETE = "You finished your comic outline! Your five ideas are in the conversation.";
+    private static final String COMPLETE = "You finished your comic outline! You can now revise it in the storyboard.";
     private static final String CLARIFICATION = "I kept that detail private. What made-up detail should your character use?";
-    private static final int MAX_IDEA_CHARS = 240;
     private static final Pattern FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
     private static final String NAME_LABEL = "name(?: is\\b|'s\\b| *:)";
     private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
@@ -104,6 +103,9 @@ final class ComicConversation {
 
     private AgeBand band;
     private int step;
+    private long openingScene;
+    private final Storyboard storyboard = new Storyboard();
+    private Storyboard.Outcome revisionOutcome = Storyboard.Outcome.APPLIED;
     private int withheld;
     private List<ComicPrivacy.Turn> context = List.of();
     private ComicPrivacy.Label declared;
@@ -112,12 +114,11 @@ final class ComicConversation {
 
     ComicPrivacy.Input reviewInput(String input) {
         var idea = input.strip();
-        if (band == null || finished() || idea.length() > MAX_IDEA_CHARS) {
+        if (band == null || finished()) {
             return null;
         }
-        var cased = canonical(idea);
-        var normalized = cased.toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty() || UNSAFE_REQUEST.matcher(normalized).find()) {
+        var cased = reviewableText(idea);
+        if (cased == null) {
             return null;
         }
         if (ComicPrivacy.Language.detect(cased) == ComicPrivacy.Language.ES) {
@@ -128,7 +129,8 @@ final class ComicConversation {
         if (declared != null) {
             turns.add(new ComicPrivacy.Turn("user", "The speaker clarified ownership.", declared, null));
         }
-        return new ComicPrivacy.Input(idea, turns, language, containsPrivateDetails(normalized, cased),
+        return new ComicPrivacy.Input(idea, turns, language,
+                containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased),
                 Step.values()[step] == Step.WORLD);
     }
 
@@ -143,10 +145,6 @@ final class ComicConversation {
             }
             return retryIdea();
         }
-        // Only the sanitized answer may contribute context to a later turn.
-        context = List.of(prompt(), new ComicPrivacy.Turn("user", result.text()));
-        clarifying = false;
-        declared = null;
         return advance(result.text());
     }
 
@@ -167,26 +165,133 @@ final class ComicConversation {
         if (finished()) {
             return redirect(COMPLETE);
         }
-        if (idea.length() > MAX_IDEA_CHARS) {
-            return retryIdea();
-        }
-        var cased = canonical(idea);
-        var normalized = cased.toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty() || containsPrivateDetails(normalized, cased)
-                || ComicPrivacyPatterns.containsSpokenContact(cased)
-                || UNSAFE_REQUEST.matcher(normalized).find()) {
+        var cased = reviewableText(idea);
+        if (cased == null || hasPrivateDetails(cased)) {
             return retryIdea();
         }
         return advance(idea);
     }
 
     private Reply advance(String idea) {
+        var add = switch (Step.values()[step]) {
+            case PROTAGONIST -> new Storyboard.Add(Storyboard.Kind.CHARACTER, 0, 0, idea);
+            case WORLD -> new Storyboard.Add(Storyboard.Kind.SCENE, 0, 0, idea);
+            case PROBLEM, ADVENTURE, ENDING -> new Storyboard.Add(Storyboard.Kind.PANEL, openingScene, 0, idea);
+        };
+        if (storyboard.seed(add) != Storyboard.Outcome.APPLIED) {
+            return retryIdea();
+        }
+        if (add.kind() == Storyboard.Kind.SCENE) {
+            openingScene = storyboard.state().items().getLast().id();
+        }
+        // Keep only sanitized answers in the next privacy review.
+        context = List.of(prompt(), new ComicPrivacy.Turn("user", idea));
+        clarifying = false;
+        declared = null;
         step++;
         withheld = 0;
         return new Reply(idea, finished() ? COMPLETE : question(), false);
     }
 
-    private static String canonical(String idea) {
+    Storyboard.State storyboardState() {
+        return storyboard.state();
+    }
+
+    Storyboard.Outcome revisionOutcome() {
+        return revisionOutcome;
+    }
+
+    void revise(Storyboard.Edit edit, String reviewedText) {
+        revisionOutcome = storyboard.revise(edit, reviewedText);
+    }
+
+    void rejectRevision(Storyboard.Outcome outcome) {
+        revisionOutcome = outcome;
+    }
+
+    String revisionBaseline(Storyboard.TextEdit edit) {
+        if (edit instanceof Storyboard.Revise existing) {
+            var item = storyboard.find(existing.id());
+            return item == null ? null : item.text();
+        }
+        return null;
+    }
+
+    ComicPrivacy.Input revisionReview(Storyboard.TextEdit edit, String baseline) {
+        if (edit.text() == null || !withinRevisionLimit(edit.text(), baseline)) {
+            return null;
+        }
+        var idea = edit.text().strip();
+        var cased = reviewableText(idea, Storyboard.MAX_STORED_CHARS);
+        if (cased == null) {
+            return null;
+        }
+        List<ComicPrivacy.Turn> editorContext = storyboard.targetsCharacter(edit)
+                ? List.of(new ComicPrivacy.Turn("assistant", "What is the fictional character's name?",
+                        ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME))
+                : List.of();
+        return new ComicPrivacy.Input(idea, editorContext, ComicPrivacy.Language.detect(cased),
+                containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased));
+    }
+
+    private boolean withinRevisionLimit(String text, String baseline) {
+        if (text.length() <= Storyboard.MAX_TEXT_CHARS) {
+            return true;
+        }
+        if (text.length() > Storyboard.MAX_STORED_CHARS || baseline == null
+                || baseline.length() <= Storyboard.MAX_TEXT_CHARS) {
+            return false;
+        }
+        // Charge the changed span to the raw-input budget, then review the entire resulting text.
+        int start = 0;
+        int sharedLength = Math.min(text.length(), baseline.length());
+        while (start < sharedLength && text.charAt(start) == baseline.charAt(start)) {
+            start++;
+        }
+        int end = text.length();
+        int baselineEnd = baseline.length();
+        while (end > start && baselineEnd > start && text.charAt(end - 1) == baseline.charAt(baselineEnd - 1)) {
+            end--;
+            baselineEnd--;
+        }
+        return end - start <= Storyboard.MAX_TEXT_CHARS;
+    }
+
+    void applyRevisionReview(Storyboard.TextEdit edit, ComicPrivacy.Result result) {
+        switch (result.status()) {
+            case ACCEPTED -> revise(edit, result.text());
+            case WITHHELD -> rejectRevision(Storyboard.Outcome.WITHHELD);
+            case UNAVAILABLE -> rejectRevision(Storyboard.Outcome.REVIEW_UNAVAILABLE);
+        }
+    }
+
+    /** Without the local model, revisions follow the same rules as outline answers. */
+    void applyRulesRevision(Storyboard.TextEdit edit, ComicPrivacy.Input input) {
+        if (hasPrivateDetails(canonical(input.text()))) {
+            rejectRevision(Storyboard.Outcome.WITHHELD);
+        } else {
+            applyRevisionReview(edit, ComicPrivacyWorker.reviewRules(input));
+        }
+    }
+
+    private String reviewableText(String text) {
+        return reviewableText(text, Storyboard.MAX_TEXT_CHARS);
+    }
+
+    private String reviewableText(String text, int maxChars) {
+        if (text.length() > maxChars) {
+            return null;
+        }
+        var cased = canonical(text);
+        return cased.isEmpty() || UNSAFE_REQUEST.matcher(cased.toLowerCase(Locale.ROOT)).find() ? null : cased;
+    }
+
+    private boolean hasPrivateDetails(String cased) {
+        return containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased)
+                || ComicPrivacyPatterns.containsSpokenContact(cased);
+    }
+
+    static String canonical(String idea) {
         return FORMAT_CHARACTERS.matcher(Normalizer.normalize(idea, Normalizer.Form.NFKC))
                 .replaceAll("").replace('‘', '\'').replace('’', '\'').replace('“', '"').replace('”', '"')
                 .replaceAll("(?U)\\s+", " ").strip();

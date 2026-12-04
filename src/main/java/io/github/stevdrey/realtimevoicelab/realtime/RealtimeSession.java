@@ -134,7 +134,12 @@ public final class RealtimeSession implements AutoCloseable {
 
     public record Workspace(Status status, List<TurnView> turns, boolean canSend, boolean canCancel,
                             MicrophoneView microphone, SpeakerView speaker, SettingsView settings,
-                            ToyWorkspace toy, WorkspaceAppearance appearance, UsageView usage, Duration audioLatency) {
+                            ToyWorkspace toy, WorkspaceAppearance appearance, UsageView usage, Duration audioLatency,
+                            StoryboardView storyboard) {
+    }
+
+    public record StoryboardView(Storyboard.State state, boolean finished, boolean reviewing,
+                                 Storyboard.Outcome outcome) {
     }
 
     private final RealtimeTransport transport;
@@ -315,7 +320,8 @@ public final class RealtimeSession implements AutoCloseable {
                         ready && active.settingUpdate != null, ready && active.voiceLocked), toyWorkspace,
                 appearance, active == null ? closedUsage
                         : active.role.definition().localConversation() ? null : active.usage.view(),
-                audioLatency);
+                audioLatency, comic == null ? null : new StoryboardView(comic.storyboardState(), comic.finished(),
+                        active.comicReview != null, comic.revisionOutcome()));
     }
 
     public synchronized WorkspaceAppearance appearance() {
@@ -411,7 +417,7 @@ public final class RealtimeSession implements AutoCloseable {
             }
             var reviewInput = comicPrivacy == null ? null : comic.reviewInput(input);
             if (reviewInput != null) {
-                startComicReview(attempt, reviewInput);
+                startComicReview(attempt, reviewInput, result -> appendComicReply(comic.acceptReview(result)));
             } else {
                 appendComicReply(comic.accept(input));
             }
@@ -442,18 +448,54 @@ public final class RealtimeSession implements AutoCloseable {
         return true;
     }
 
-    private void startComicReview(Attempt attempt, ComicPrivacy.Input input) {
+    /** Only the current local Comic Creator session can apply operator revisions. */
+    public synchronized boolean reviseStoryboard(Storyboard.State expected, Storyboard.Edit edit) {
+        var attempt = active;
+        if (status.state() != State.READY || !canStartTurn(attempt)) {
+            return false;
+        }
+        var comic = attempt.role.comic();
+        if (comic == null || !comic.finished() || comic.storyboardState() != expected || !withinSessionTime(attempt)) {
+            return false;
+        }
+        if (edit instanceof Storyboard.TextEdit textEdit) {
+            var baseline = comic.revisionBaseline(textEdit);
+            if (baseline != null && baseline.equals(textEdit.text())) {
+                comic.revise(edit, baseline);
+            } else {
+                var reviewInput = comic.revisionReview(textEdit, baseline);
+                if (reviewInput == null) {
+                    comic.rejectRevision(Storyboard.Outcome.INVALID_TEXT);
+                } else if (comicPrivacy != null) {
+                    startComicReview(attempt, reviewInput, result -> {
+                        comic.applyRevisionReview(textEdit, result);
+                        statusChanged.run();
+                    });
+                    return true;
+                } else {
+                    comic.applyRulesRevision(textEdit, reviewInput);
+                }
+            }
+        } else {
+            comic.revise(edit, null);
+        }
+        statusChanged.run();
+        return true;
+    }
+
+    private void startComicReview(Attempt attempt, ComicPrivacy.Input input,
+                                  Consumer<ComicPrivacy.Result> onReviewed) {
         var review = new ComicReview(scheduleTimeout.apply(COMIC_REVIEW_TIMEOUT.toNanos()));
         var language = input.language();
         review.job = new FutureTask<>(() -> {
             var result = comicPrivacy.review(input);
-            completeComicReview(attempt, review, result, false);
+            completeComicReview(attempt, review, result, false, onReviewed);
             return null;
         });
         attempt.comicReview = review;
         review.deadline.whenComplete((ignored, error) -> {
             if (error != null) {
-                completeComicReview(attempt, review, ComicPrivacy.Result.unavailable(language), true);
+                completeComicReview(attempt, review, ComicPrivacy.Result.unavailable(language), true, onReviewed);
             }
         });
         if (attempt.comicReview == review) {
@@ -463,7 +505,8 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     private synchronized void completeComicReview(Attempt attempt, ComicReview review, ComicPrivacy.Result result,
-                                                   boolean timedOut) {
+                                                   boolean timedOut,
+                                                   Consumer<ComicPrivacy.Result> onReviewed) {
         if (active != attempt || attempt.comicReview != review || !withinSessionTime(attempt)) {
             return;
         }
@@ -474,7 +517,7 @@ public final class RealtimeSession implements AutoCloseable {
         } else {
             clearComicReview(attempt, false);
         }
-        appendComicReply(attempt.role.comic().acceptReview(result));
+        onReviewed.accept(result);
     }
 
     private void clearComicReview(Attempt attempt, boolean cancel) {
