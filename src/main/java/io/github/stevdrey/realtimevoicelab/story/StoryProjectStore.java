@@ -33,8 +33,7 @@ public final class StoryProjectStore {
     private static final JsonMapper JSON = JsonMapper.builder()
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-            .enable(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS,
-                    DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,
+            .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,
                     DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES,
                     DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
                     DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -145,17 +144,18 @@ public final class StoryProjectStore {
 
     record StoredProject(int version, List<StoredItem> items) {}
 
-    record StoredItem(Kind kind, long id, long parentId, long speakerId, String text) {
+    record StoredItem(String kind, long id, long parentId, long speakerId, String text) {
         static StoredItem from(Item item) {
-            return new StoredItem(item.kind(), item.id(), item.parentId(), item.speakerId(), item.text());
+            return new StoredItem(item.kind().name(), item.id(), item.parentId(), item.speakerId(), item.text());
         }
 
         Item toItem() {
-            if (kind != Kind.DIALOGUE && speakerId != 0
-                    || (kind == Kind.CHARACTER || kind == Kind.SCENE) && parentId != 0) {
+            var itemKind = Kind.valueOf(kind);
+            if (itemKind != Kind.DIALOGUE && speakerId != 0
+                    || (itemKind == Kind.CHARACTER || itemKind == Kind.SCENE) && parentId != 0) {
                 throw new IllegalArgumentException("Invalid story reference");
             }
-            return switch (kind) {
+            return switch (itemKind) {
                 case CHARACTER -> new Storyboard.Character(id, text);
                 case SCENE -> new Storyboard.Scene(id, text);
                 case PANEL -> new Storyboard.Panel(id, parentId, text);

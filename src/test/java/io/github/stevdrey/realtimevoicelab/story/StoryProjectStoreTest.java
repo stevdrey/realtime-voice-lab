@@ -55,7 +55,7 @@ class StoryProjectStoreTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "version", "duplicate key", "unknown field", "missing field", "null primitive", "duplicate id",
-            "invalid parent", "invalid speaker", "empty", "oversize", "trailing data"
+            "invalid parent", "invalid speaker", "unknown kind", "numeric kind", "empty", "oversize", "trailing data"
     })
     void rejectsInvalidProjectFiles(String fault) throws IOException {
         var valid = """
@@ -75,6 +75,8 @@ class StoryProjectStoreTest {
             case "duplicate id" -> valid.replace("\"id\":4", "\"id\":2");
             case "invalid parent" -> valid.replace("\"parentId\":3", "\"parentId\":1");
             case "invalid speaker" -> valid.replace("\"speakerId\":1", "\"speakerId\":2");
+            case "unknown kind" -> valid.replace("\"SCENE\"", "\"CHAPTER\"");
+            case "numeric kind" -> valid.replace("\"SCENE\"", "1");
             case "empty" -> "{\"version\":1,\"items\":[]}";
             case "oversize" -> " ".repeat(256 * 1024) + valid;
             case "trailing data" -> valid + "{}";

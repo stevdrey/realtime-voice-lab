@@ -9,6 +9,8 @@ module io.github.stevdrey.realtimevoicelab {
     requires ai.djl.tokenizers;
     requires org.slf4j;
     requires org.apache.pdfbox;
+    // PDFBox is an automatic module and does not declare its named logging dependency.
+    requires org.apache.commons.logging;
 
     exports io.github.stevdrey.realtimevoicelab.ui to javafx.graphics;
     opens io.github.stevdrey.realtimevoicelab.ui to javafx.fxml;
