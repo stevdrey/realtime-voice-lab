@@ -150,6 +150,9 @@ final class ComicConversation {
 
     Reply accept(String input) {
         var idea = input.strip();
+        if (finished()) {
+            return redirect(COMPLETE);
+        }
         if (band == null) {
             band = switch (idea) {
                 case "1" -> AgeBand.AGES_5_TO_8;
@@ -161,9 +164,6 @@ final class ComicConversation {
             }
             withheld = 0;
             return new Reply("Story level " + idea, question(), false);
-        }
-        if (finished()) {
-            return redirect(COMPLETE);
         }
         var cased = reviewableText(idea);
         if (cased == null || hasPrivateDetails(cased)) {
@@ -195,6 +195,15 @@ final class ComicConversation {
 
     Storyboard.State storyboardState() {
         return storyboard.state();
+    }
+
+    void openProject(Storyboard.Project project) {
+        storyboard.restore(project);
+        step = Step.values().length;
+        context = List.of();
+        declared = null;
+        clarifying = false;
+        revisionOutcome = Storyboard.Outcome.APPLIED;
     }
 
     Storyboard.Outcome revisionOutcome() {

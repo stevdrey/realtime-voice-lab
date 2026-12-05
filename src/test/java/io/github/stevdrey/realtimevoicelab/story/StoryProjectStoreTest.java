@@ -1,0 +1,103 @@
+package io.github.stevdrey.realtimevoicelab.story;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class StoryProjectStoreTest {
+    @TempDir Path directory;
+
+    @Test
+    void savesOnlyStoryContentAndReloadsEditsInOrderFromANewStore() throws IOException {
+        var folder = directory.resolve("stories");
+        var store = new StoryProjectStore(folder);
+        assertEquals(List.of(), store.names());
+        assertFalse(Files.exists(folder));
+        var original = new Storyboard.Project(List.of(new Storyboard.Character(1, "Zorro de papel"),
+                new Storyboard.Scene(9, "Jardín lunar"), new Storyboard.Panel(21, 9, "Brilla una estrella"),
+                new Storyboard.Panel(11, 9, "Se apaga el farol"),
+                new Storyboard.Dialogue(27, 21, 1, "¡Mira la estrella!")));
+        store.save(" Jardín Lunar ", original, false);
+
+        var reopened = new StoryProjectStore(folder);
+        assertEquals(List.of("jardín lunar"), reopened.names());
+        assertEquals(original, reopened.load("JARDI\u0301N LUNAR"));
+        var json = new ObjectMapper().readTree(Files.readAllBytes(folder.resolve("story-jardín lunar.json")));
+        assertEquals(List.of("version", "items"), json.properties().stream().map(e -> e.getKey()).toList());
+        assertEquals(1, json.get("version").intValue());
+        assertEquals(1, json.get("items").get(4).get("speakerId").longValue());
+
+        var revised = new Storyboard.Project(List.of(new Storyboard.Scene(2, "Bosque azul")));
+        assertThrows(IOException.class, () -> store.save("jardín lunar", revised, false));
+        assertEquals(original, reopened.load("jardín lunar"));
+        store.save("jardín lunar", revised, true);
+        assertEquals(revised, reopened.load("jardín lunar"));
+
+        reopened.delete("Jardín Lunar");
+        assertEquals(List.of(), store.names());
+        assertThrows(StoryProjectStore.InvalidProjectException.class, () -> store.load("jardín lunar"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "version", "duplicate key", "unknown field", "missing field", "null primitive", "duplicate id",
+            "invalid parent", "invalid speaker", "empty", "oversize", "trailing data"
+    })
+    void rejectsInvalidProjectFiles(String fault) throws IOException {
+        var valid = """
+                {"version":1,"items":[
+                  {"kind":"CHARACTER","id":1,"parentId":0,"speakerId":0,"text":"Paper fox"},
+                  {"kind":"SCENE","id":2,"parentId":0,"speakerId":0,"text":"Moon garden"},
+                  {"kind":"PANEL","id":3,"parentId":2,"speakerId":0,"text":"A lantern shines"},
+                  {"kind":"DIALOGUE","id":4,"parentId":3,"speakerId":1,"text":"Hello!"}
+                ]}
+                """;
+        var invalid = switch (fault) {
+            case "version" -> valid.replace("\"version\":1", "\"version\":2");
+            case "duplicate key" -> valid.replace("\"version\":1", "\"version\":1,\"version\":1");
+            case "unknown field" -> valid.replace("\"version\":1", "\"version\":1,\"transcript\":[]");
+            case "missing field" -> valid.replace("\"speakerId\":1,", "");
+            case "null primitive" -> valid.replace("\"parentId\":0", "\"parentId\":null");
+            case "duplicate id" -> valid.replace("\"id\":4", "\"id\":2");
+            case "invalid parent" -> valid.replace("\"parentId\":3", "\"parentId\":1");
+            case "invalid speaker" -> valid.replace("\"speakerId\":1", "\"speakerId\":2");
+            case "empty" -> "{\"version\":1,\"items\":[]}";
+            case "oversize" -> " ".repeat(256 * 1024) + valid;
+            case "trailing data" -> valid + "{}";
+            default -> throw new AssertionError(fault);
+        };
+        Files.writeString(directory.resolve("story-demo.json"), invalid);
+        var store = new StoryProjectStore(directory);
+        assertThrows(StoryProjectStore.InvalidProjectException.class, () -> store.load("demo"));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void blocksPathTraversalAndDoesNotFollowProjectSymlinks() throws IOException {
+        var outside = Files.writeString(directory.resolve("outside.json"), "unchanged");
+        var root = Files.createDirectory(directory.resolve("stories"));
+        Files.createSymbolicLink(root.resolve("story-alias.json"), outside);
+        var store = new StoryProjectStore(root);
+        var project = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+        assertEquals(List.of(), store.names());
+        assertThrows(IllegalArgumentException.class, () -> store.save("../outside", project, false));
+        assertThrows(IOException.class, () -> store.save("alias", project, true));
+        assertThrows(IOException.class, () -> store.load("alias"));
+        assertThrows(IOException.class, () -> store.delete("alias"));
+        assertEquals("unchanged", Files.readString(outside));
+    }
+}

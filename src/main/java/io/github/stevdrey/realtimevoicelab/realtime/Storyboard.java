@@ -3,6 +3,7 @@ package io.github.stevdrey.realtimevoicelab.realtime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 
 /** In-memory story and bounded revision history, owned by one Comic Creator activation. */
@@ -10,6 +11,7 @@ public final class Storyboard {
     public static final int MAX_TEXT_CHARS = 240;
     /** Redaction placeholders can lengthen reviewed text beyond the raw input limit. */
     public static final int MAX_STORED_CHARS = 512;
+    private static final long MAX_ID = Long.MAX_VALUE - 1;
     static final int MAX_ITEMS = 64;
     static final int MAX_UNDO = 20;
 
@@ -44,6 +46,47 @@ public final class Storyboard {
     public record Scene(long id, String text) implements Item {}
     public record Panel(long id, long parentId, String text) implements Item {}
     public record Dialogue(long id, long parentId, long speakerId, String text) implements Item {}
+
+    /** The operator-selected story content, with no session or revision history. */
+    public record Project(List<Item> items) {
+        public Project {
+            items = List.copyOf(items);
+            if (items.isEmpty() || items.size() > MAX_ITEMS) {
+                throw new IllegalArgumentException("Invalid story size");
+            }
+            var byId = new HashMap<Long, Item>();
+            var characters = new ArrayList<String>();
+            for (var item : items) {
+                if (item.id() <= 0 || item.id() > MAX_ID || !validText(item.text())
+                        || byId.putIfAbsent(item.id(), item) != null) {
+                    throw new IllegalArgumentException("Invalid story item");
+                }
+                if (item instanceof Character) {
+                    var name = characterName(item.text());
+                    if (characters.stream().anyMatch(name::equalsIgnoreCase)) {
+                        throw new IllegalArgumentException("Duplicate story character");
+                    }
+                    characters.add(name);
+                }
+            }
+            for (var item : items) {
+                boolean linked = switch (item) {
+                    case Character ignored -> true;
+                    case Scene ignored -> true;
+                    case Panel panel -> byId.get(panel.parentId()) instanceof Scene;
+                    case Dialogue line -> byId.get(line.parentId()) instanceof Panel
+                            && byId.get(line.speakerId()) instanceof Character;
+                };
+                if (!linked) {
+                    throw new IllegalArgumentException("Invalid story reference");
+                }
+            }
+        }
+
+        public boolean hasScenes() {
+            return items.stream().anyMatch(Scene.class::isInstance);
+        }
+    }
 
     /** Items are ordered among siblings. Root items have a parent ID of zero. */
     public record State(long revision, List<Item> items, boolean canUndo) {
@@ -106,6 +149,12 @@ public final class Storyboard {
         return current;
     }
 
+    void restore(Project project) {
+        undo.clear();
+        current = new State(current.revision() + 1, project.items(), false);
+        nextId = project.items().stream().mapToLong(Item::id).max().orElseThrow() + 1;
+    }
+
     boolean targetsCharacter(TextEdit edit) {
         return switch (edit) {
             case Add add -> add.kind() == Kind.CHARACTER;
@@ -158,7 +207,7 @@ public final class Storyboard {
         if (add.kind() == null || !validParent(add.kind(), add.parentId())) {
             return Outcome.INVALID_TARGET;
         }
-        if (items.size() >= MAX_ITEMS) {
+        if (items.size() >= MAX_ITEMS || nextId > MAX_ID) {
             return Outcome.LIMIT;
         }
         var outcome = validateText(add.kind(), nextId, add.speakerId(), text);
@@ -227,19 +276,28 @@ public final class Storyboard {
     }
 
     private Outcome validateText(Kind kind, long id, long speakerId, String text) {
-        if (text == null || text.isBlank() || text.length() > MAX_STORED_CHARS) {
+        if (!validText(text)) {
             return Outcome.INVALID_TEXT;
         }
         if (kind == Kind.DIALOGUE ? !(find(speakerId) instanceof Character) : speakerId != 0) {
             return Outcome.INVALID_SPEAKER;
         }
-        var name = ComicConversation.canonical(text).strip();
-        if (kind == Kind.CHARACTER && current.siblings(kind, 0).stream()
-                .anyMatch(item -> item.id() != id
-                        && ComicConversation.canonical(item.text()).strip().equalsIgnoreCase(name))) {
-            return Outcome.DUPLICATE_CHARACTER;
+        if (kind == Kind.CHARACTER) {
+            var name = characterName(text);
+            if (current.siblings(kind, 0).stream()
+                    .anyMatch(item -> item.id() != id && characterName(item.text()).equalsIgnoreCase(name))) {
+                return Outcome.DUPLICATE_CHARACTER;
+            }
         }
         return Outcome.APPLIED;
+    }
+
+    private static boolean validText(String text) {
+        return text != null && !text.isBlank() && text.length() <= MAX_STORED_CHARS;
+    }
+
+    private static String characterName(String text) {
+        return ComicConversation.canonical(text);
     }
 
     Item find(long id) {

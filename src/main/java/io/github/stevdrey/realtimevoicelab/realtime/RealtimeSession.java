@@ -483,6 +483,33 @@ public final class RealtimeSession implements AutoCloseable {
         return true;
     }
 
+    /** Imports a saved project from the workspace, using the state seen when the operator selected Open. */
+    public synchronized boolean openStoryProject(Storyboard.State expected, Storyboard.Project project) {
+        Objects.requireNonNull(project);
+        if (disposed || settings.role() != RoleDefinition.COMIC_CREATOR_COACH) {
+            return false;
+        }
+        var attempt = active;
+        if (attempt == null) {
+            if (expected != null || status.state() != State.DISCONNECTED && status.state() != State.ERROR) {
+                return false;
+            }
+            connectSelected(TranscriptionModel.OFF, project);
+            return status.state() == State.READY;
+        }
+        if (status.state() != State.READY || !canStartTurn(attempt) || !withinSessionTime(attempt)) {
+            return false;
+        }
+        var comic = attempt.role.comic();
+        if (comic == null || comic.storyboardState() != expected) {
+            return false;
+        }
+        history.clear();
+        comic.openProject(project);
+        statusChanged.run();
+        return true;
+    }
+
     private void startComicReview(Attempt attempt, ComicPrivacy.Input input,
                                   Consumer<ComicPrivacy.Result> onReviewed) {
         var review = new ComicReview(scheduleTimeout.apply(COMIC_REVIEW_TIMEOUT.toNanos()));
@@ -972,6 +999,10 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     public synchronized void connectSelected(TranscriptionModel transcriptionModel) {
+        connectSelected(transcriptionModel, null);
+    }
+
+    private void connectSelected(TranscriptionModel transcriptionModel, Storyboard.Project project) {
         if (disposed || active != null) {
             return;
         }
@@ -1011,7 +1042,11 @@ public final class RealtimeSession implements AutoCloseable {
         });
         if (local) {
             if (active == attempt) {
-                appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                if (project == null) {
+                    appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                } else {
+                    attempt.role.comic().openProject(project);
+                }
                 publish(State.READY, null);
             }
             return;

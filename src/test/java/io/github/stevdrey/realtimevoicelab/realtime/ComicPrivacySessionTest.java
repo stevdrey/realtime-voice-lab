@@ -515,6 +515,47 @@ class ComicPrivacySessionTest {
     }
 
     @Test
+    void opensAProjectOnlyInTheCurrentLocalRoleAndRestoresAnEditableBoard() throws Exception {
+        var changes = new Semaphore(0);
+        var saved = new Storyboard.Project(List.of(new Storyboard.Character(8, "Paper fox"),
+                new Storyboard.Scene(10, "Crystal garden"), new Storyboard.Panel(18, 10, "A lantern shines"),
+                new Storyboard.Dialogue(20, 18, 8, "Look at the lantern!")));
+        try (var session = session(changes, timer -> new CompletableFuture<>(), null)) {
+            assertFalse(session.openStoryProject(null, saved));
+            completeStoryboard(session, changes);
+            var original = session.workspace().storyboard().state();
+            assertFalse(session.openStoryProject(null, saved));
+            assertTrue(session.reviseStoryboard(original, new Storyboard.Remove(original.items().getLast().id())));
+            assertFalse(session.openStoryProject(original, saved));
+            var revised = session.workspace().storyboard().state();
+            assertTrue(revised.canUndo());
+            assertTrue(session.openStoryProject(revised, saved));
+
+            var restored = session.workspace();
+            var board = restored.storyboard().state();
+            assertEquals(saved.items(), board.items());
+            assertFalse(board.canUndo());
+            assertFalse(restored.canSend());
+            assertFalse(restored.microphone().canStart());
+            assertTrue(restored.turns().isEmpty());
+            assertEquals(ToolPreset.NONE, restored.settings().values().toolPreset());
+            assertTrue(session.reviseStoryboard(board, new Storyboard.Add(Storyboard.Kind.PANEL, 10, 0,
+                    "The fox folds a lantern")));
+            assertEquals(21, session.workspace().storyboard().state().items().getLast().id());
+            assertTrue(session.reviseStoryboard(session.workspace().storyboard().state(), new Storyboard.Undo()));
+            assertEquals(saved.items(), session.workspace().storyboard().state().items());
+
+            session.disconnect();
+            assertFalse(session.openStoryProject(board, saved));
+            assertNull(session.workspace().storyboard());
+            assertTrue(session.openStoryProject(null, saved));
+            assertEquals(READY, session.status().state());
+            assertEquals(saved.items(), session.workspace().storyboard().state().items());
+            assertTrue(session.inspectedEvents().isEmpty());
+        }
+    }
+
+    @Test
     void revisesTheStoryboardOnlyWithSanitizedText() throws Exception {
         var changes = new Semaphore(0);
         try (var session = session(changes, timer -> new CompletableFuture<>(),
@@ -735,6 +776,7 @@ class ComicPrivacySessionTest {
             assertTrue(session.workspace().storyboard().reviewing());
             assertSame(original, session.workspace().storyboard().state());
             assertFalse(session.reviseStoryboard(original, new Storyboard.Remove(panel.id())));
+            assertFalse(session.openStoryProject(original, new Storyboard.Project(original.items())));
 
             session.disconnect();
             assertTrue(cancelled.await(5, TimeUnit.SECONDS));

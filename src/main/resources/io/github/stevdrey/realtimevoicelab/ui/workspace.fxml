@@ -52,6 +52,8 @@
                     </Menu>
                 </items>
             </MenuButton>
+            <Button fx:id="storyProjectsButton" id="story-projects-button" text="Projects" styleClass="text-action"
+                    visible="false" managed="false" accessibleText="Story projects"/>
             <Button fx:id="themeButton" id="theme-button" text="Theme" styleClass="text-action"/>
         </HBox>
 
@@ -171,5 +173,6 @@
         </VBox>
     </VBox>
     <fx:include fx:id="themeProfiles" source="theme-profiles.fxml"/>
+    <fx:include fx:id="storyProjects" source="story-projects.fxml"/>
     <StackPane fx:id="settingsOverlay" id="settings-overlay" styleClass="settings-overlay" visible="false"/>
 </StackPane>
