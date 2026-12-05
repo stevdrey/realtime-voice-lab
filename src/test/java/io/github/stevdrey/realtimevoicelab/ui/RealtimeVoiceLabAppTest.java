@@ -18,6 +18,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -37,6 +38,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.ToolPreset;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.TurnDetection;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Voice;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
+import io.github.stevdrey.realtimevoicelab.story.StoryProjectStore;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
@@ -88,6 +90,7 @@ import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
+import org.apache.pdfbox.Loader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -1782,6 +1785,151 @@ class RealtimeVoiceLabAppTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    void savesReopensExportsAndDeletesAStoryThroughTheDesktopControls(@TempDir Path directory) throws Exception {
+        var transport = new FakeTransport();
+        var destination = new AtomicReference<Path>();
+        var first = onFxThread(Stage::new);
+        var restarted = onFxThread(Stage::new);
+        var store = new StoryProjectStore(directory.resolve("stories"));
+        try {
+            onFxThread(() -> {
+                startComicProjectsWorkspace(first, transport, directory, destination);
+                connectButton(first).fire();
+                var scene = first.getScene();
+                var composer = (TextField) scene.lookup("#text-composer");
+                for (var idea : List.of("2", "Paper fox", "Moon garden", "The lantern goes out",
+                        "The fox finds a star", "The garden shines")) {
+                    composer.setText(idea);
+                    ((Button) scene.lookup("#send-text")).fire();
+                }
+                ((ListView<?>) scene.lookup("#storyboard-items")).getSelectionModel().select(3);
+                ((MenuButton) scene.lookup("#storyboard-add")).getItems().get(3).fire();
+                combo(first, "#storyboard-speaker").getSelectionModel().selectFirst();
+                ((TextField) scene.lookup("#storyboard-detail")).setText("¡Mira la estrella!");
+                ((Button) scene.lookup("#storyboard-save")).fire();
+                ((MenuButton) scene.lookup("#storyboard-edit")).getItems().getFirst().fire();
+                ((TextField) scene.lookup("#storyboard-detail")).setText("Unsaved workshop draft");
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            assertTrue(store.names().isEmpty());
+            awaitOnFxThread(() -> projectFeedback(first).equals("No saved projects."), "Projects did not finish loading");
+            onFxThread(() -> {
+                var scene = first.getScene();
+                ((TextField) scene.lookup("#story-project-name")).setText("Moon workshop");
+                projectButton(first, "save").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(first).equals("Project saved."), "Story was not saved");
+            var saved = store.load("Moon workshop");
+            assertEquals(6, saved.items().size());
+            assertTrue(saved.items().stream().anyMatch(item -> item.text().equals("¡Mira la estrella!")));
+            assertFalse(saved.items().stream().anyMatch(item -> item.text().equals("Unsaved workshop draft")));
+
+            onFxThread(() -> {
+                first.close();
+                startComicProjectsWorkspace(restarted, transport, directory, destination);
+                restarted.setWidth(760);
+                restarted.setHeight(520);
+                ((Button) restarted.getScene().lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> combo(restarted, "#story-project-selection").getItems().size() == 1,
+                    "The restarted workspace did not list the saved project");
+            onFxThread(() -> {
+                var scene = restarted.getScene();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertTrue(scene.lookup("#story-projects-overlay").isVisible());
+                assertTrue(projectButton(restarted, "export").isDisabled());
+                combo(restarted, "#story-project-selection").getSelectionModel().selectFirst();
+                projectButton(restarted, "open").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !restarted.getScene().lookup("#story-projects-overlay").isVisible(),
+                    "Opening the saved project did not return to the storyboard");
+            onFxThread(() -> {
+                assertSession(restarted, "Local story session", "End story session", false);
+                var scene = restarted.getScene();
+                var items = (ListView<?>) scene.lookup("#storyboard-items");
+                assertEquals(6, items.getItems().size());
+                items.scrollTo(4);
+                assertTrue(storyboardShows(scene, "¡Mira la estrella!"));
+                assertTrue(scene.lookup("#storyboard-undo").isDisabled());
+                assertTrue(scene.lookup("#text-composer").isDisabled());
+                assertTrue(scene.lookup("#mic-button").isDisabled());
+                assertTrue(scene.getRoot().lookupAll(".conversation-turn").isEmpty());
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !projectButton(restarted, "export").isDisabled(), "Export was unavailable");
+            var printable = directory.resolve("moon-workshop.pdf");
+            onFxThread(() -> {
+                combo(restarted, "#story-project-selection").getSelectionModel().selectFirst();
+                projectButton(restarted, "open").fire();
+                assertTrue(projectFeedback(restarted).contains("Replace the current workspace story?"));
+                projectButton(restarted, "cancel").fire();
+                projectButton(restarted, "export").fire();
+                assertFalse(Files.exists(printable), "Cancelling the destination chooser cannot export");
+                destination.set(printable);
+                projectButton(restarted, "export").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(restarted).equals("PDF exported."), "PDF export did not finish");
+            try (var pdf = Loader.loadPDF(printable.toFile())) {
+                assertTrue(pdf.getNumberOfPages() >= 1);
+            }
+
+            onFxThread(() -> {
+                combo(restarted, "#story-project-selection").getSelectionModel().selectFirst();
+                projectButton(restarted, "delete").fire();
+                projectButton(restarted, "cancel").fire();
+                assertEquals(1, combo(restarted, "#story-project-selection").getItems().size());
+                projectButton(restarted, "delete").fire();
+                projectButton(restarted, "confirm").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(restarted).equals("Project deleted."), "Project was not deleted");
+            onFxThread(() -> {
+                assertTrue(projectButton(restarted, "open").isDisabled());
+                projectButton(restarted, "close").fire();
+                var items = (ListView<?>) restarted.getScene().lookup("#storyboard-items");
+                assertEquals(6, items.getItems().size());
+                connectButton(restarted).fire();
+                assertTrue(items.getItems().isEmpty());
+                assertTrue(transport.attempts.isEmpty());
+                return null;
+            });
+            assertTrue(store.names().isEmpty());
+        } finally {
+            onFxThread(() -> {
+                first.close();
+                restarted.close();
+                return null;
+            });
+        }
+    }
+
+    private void startComicProjectsWorkspace(Stage stage, FakeTransport transport, Path directory,
+                                             AtomicReference<Path> pdfDestination) throws Exception {
+        new RealtimeVoiceLabApp().start(stage, transport, new FakeMicrophone().microphone(), new FakeSpeaker().playback(),
+                stage.focusedProperty(), new ThemeProfileStore(directory.resolve("themes")),
+                new StoryProjectStore(directory.resolve("stories")), owner -> pdfDestination.get());
+        assertFalse(stage.getScene().lookup("#story-projects-button").isVisible());
+        var settings = openSettings(stage);
+        this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
+        ((Button) settings.lookup("#apply-settings")).fire();
+    }
+
+    private Button projectButton(Stage stage, String action) {
+        return (Button) stage.getScene().lookup("#story-project-" + action);
+    }
+
+    private String projectFeedback(Stage stage) {
+        return ((Label) stage.getScene().lookup("#story-project-feedback")).getText();
     }
 
     @Test
@@ -3578,7 +3726,8 @@ class RealtimeVoiceLabAppTest {
             var controller = onFxThread(() -> {
                 var theme = new WorkspaceTheme();
                 var workspace = new WorkspaceController(transport, microphone.microphone(),
-                        new FakeSpeaker().playback(), new ThemeProfileStore(directory), theme);
+                        new FakeSpeaker().playback(), new ThemeProfileStore(directory), theme,
+                        new StoryProjectStore(directory.resolve("stories")), StoryProjectsController::choosePdfDestination);
                 var loader = new FXMLLoader(getClass().getResource("workspace.fxml"));
                 loader.setController(workspace);
                 var scene = new Scene(loader.load(), 760, 520);

@@ -24,13 +24,14 @@ application {
     mainModule = 'io.github.stevdrey.realtimevoicelab'
     mainClass = 'io.github.stevdrey.realtimevoicelab.ui.RealtimeVoiceLabApp'
     applicationDefaultJvmArgs = ['--enable-native-access=javafx.graphics,com.microsoft.onnxruntime,ai.djl.tokenizers',
-                                 '-Dai.djl.offline=true']
+                                 '-Dai.djl.offline=true', '-Djava.awt.headless=true']
 }
 
 dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.22.1'
     implementation 'com.microsoft.onnxruntime:onnxruntime:1.32.0'
     implementation 'ai.djl.huggingface:tokenizers:0.40.0'
+    implementation 'org.apache.pdfbox:pdfbox:3.0.8'
     runtimeOnly 'org.slf4j:slf4j-nop:2.0.17'
 
     testImplementation platform('org.junit:junit-bom:6.1.3')
@@ -61,4 +62,20 @@ tasks.named('test', Test) {
         ['--module-path', javafxTestModules.asPath, '--add-modules', javafxModules.join(','),
              '--enable-native-access=javafx.graphics,ALL-UNNAMED']
     } as CommandLineArgumentProvider)
+}
+
+def modularComicCheck = tasks.register('verifyModularComicProjects', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    classpath = files(tasks.named('jar'), configurations.runtimeClasspath)
+    mainModule.set(application.mainModule)
+    mainClass = 'io.github.stevdrey.realtimevoicelab.story.ModularComicProjectCheck'
+    jvmArgs application.applicationDefaultJvmArgs
+    jvmArgumentProviders.add({
+        ['--patch-module', "${application.mainModule.get()}=${sourceSets.test.output.classesDirs.asPath}"]
+    } as CommandLineArgumentProvider)
+}
+
+tasks.named('check') {
+    dependsOn modularComicCheck
 }

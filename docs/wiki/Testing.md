@@ -323,3 +323,21 @@ The guide records the protagonist as a character, the world as a scene, and the 
 The domain tests check scene, panel and dialogue ordering, stable IDs, invalid parents and speakers, duplicate characters, dependent deletion and undo. Session tests cover stale and concurrent edits, privacy filtering before a revision appears, and a cancelled review that cannot update a new story. Storyboard edits use the existing local privacy rules. When Laya is disabled, unresolved details are treated as uncertain. The headless JavaFX test uses a fake transport at 760 × 520 and verifies that the operator can add dialogue, reorder a panel, undo, receive feedback for a withheld edit and clear the draft. The model-backed JavaFX test also exercises a revision with the pinned Laya bundle.
 
 For a manual walkthrough, use a made-up story at 1100 × 720 and 760 × 520. Add a dialogue line, then move its panel and confirm the line follows the panel. Undo both changes. Begin another edit and end the story with the editor open. The draft and editor should clear and the Event Inspector should reappear.
+
+## RVL-026 Local projects and printable comics
+
+```sh
+./gradlew --offline --no-daemon test \
+  --tests '*StoryProjectStoreTest' --tests '*ComicPdfExporterTest' \
+  --tests '*StoryboardTest' --tests '*ComicPrivacySessionTest' \
+  --tests '*RealtimeVoiceLabAppTest.savesReopensExportsAndDeletesAStoryThroughTheDesktopControls'
+./gradlew --offline --no-daemon javaToolchains clean build installDist
+```
+
+The build also runs `verifyModularComicProjects` with the application JAR and its runtime modules. It reopens a version 1 fixture and exports a readable PDF to catch module-access and dependency-resolution errors that classpath tests cannot detect.
+
+The focused checks use synthetic stories and fake transport and audio devices in headless JavaFX. They cover explicit save, reload in a new workspace, the open and delete confirmation paths, rejected file data, reference and sibling ordering, draft exclusion, cancelled PDF selection, and multipage output with printable margins and blank panels. Opening restores the story as an editable storyboard with fresh undo history. Saving during the guided outline keeps the ideas recorded so far. The guide can start fresh with **Start story**.
+
+On Fedora 45 with Temurin 27.0.1.1+4, `./gradlew --offline --no-daemon build installDist` passed the module check and 727 JUnit tests, with two checks skipped for the optional Laya bundle. With the pinned local bundle, `RVL_COMIC_LAYA_VERIFY_DIR="$PWD/.rvl-models/laya" ./gradlew --offline --no-daemon -PcomicLayaUiCheck test --tests '*ComicPrivacyTest' --tests '*RealtimeVoiceLabAppTest.showsFilteredComicTextWithTheLocalLayaModel'` passed 50 checks. The installed JavaFX distribution also reopened a saved version 1 project in a GTK window, and its exporter produced a readable PDF. A visual review covered a 760 × 520 headless workspace and Poppler renderings of one- and three-page synthetic PDFs. The native file chooser and physical printing remain unverified.
+
+For a desktop walkthrough, create a fictional story, choose **Projects**, name and save it, then restart the app and reselect **Comic Creator Coach**. Open the saved project, export a PDF, and open it in a PDF reader. Verify scene and panel order, character dialogue and blank drawing space. A scene without panels exports with one blank drawing box. The PDF uses outlines from desktop fonts, so character coverage depends on installed fonts, and text selection and search are unavailable. Delete the saved project and check that the open storyboard and exported PDF remain available. Use a synthetic story when checking your printer.

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+
+<StackPane fx:id="overlay" id="story-projects-overlay" xmlns="http://javafx.com/javafx/27"
+           xmlns:fx="http://javafx.com/fxml/1"
+           fx:controller="io.github.stevdrey.realtimevoicelab.ui.StoryProjectsController"
+           styleClass="theme-overlay" visible="false" managed="false">
+    <VBox styleClass="theme-dialog" maxWidth="490" maxHeight="-Infinity">
+        <Label text="Story projects" styleClass="dialog-title"/>
+        <VBox fx:id="fields" styleClass="theme-fields">
+            <Label text="Saved project" labelFor="${projects}"/>
+            <HBox styleClass="theme-actions">
+                <ComboBox fx:id="projects" id="story-project-selection" promptText="Choose a project"
+                          maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
+                <Button fx:id="openButton" id="story-project-open" text="Open" onAction="#open"
+                        styleClass="text-action"/>
+                <Button fx:id="deleteButton" id="story-project-delete" text="Delete…" onAction="#delete"
+                        styleClass="text-action"/>
+            </HBox>
+            <Label text="Project name" labelFor="${name}"/>
+            <HBox styleClass="theme-actions">
+                <TextField fx:id="name" id="story-project-name" promptText="Use a made-up name" HBox.hgrow="ALWAYS"/>
+                <Button fx:id="saveButton" id="story-project-save" text="Save project" onAction="#save"
+                        styleClass="text-action"/>
+            </HBox>
+            <Button fx:id="exportButton" id="story-project-export" text="Export printable PDF…"
+                    onAction="#exportPdf" styleClass="text-action"/>
+        </VBox>
+        <Label fx:id="feedback" id="story-project-feedback" styleClass="caption" wrapText="true" minHeight="-Infinity"/>
+        <HBox fx:id="confirmation" visible="false" styleClass="theme-actions">
+            <Button fx:id="cancelButton" id="story-project-cancel" text="Cancel" onAction="#cancelConfirmation"
+                    styleClass="text-action"/>
+            <Button fx:id="confirmButton" id="story-project-confirm" onAction="#confirm" styleClass="text-action"/>
+        </HBox>
+        <HBox>
+            <Region HBox.hgrow="ALWAYS"/>
+            <Button fx:id="closeButton" id="story-project-close" text="Close" onAction="#close"
+                    styleClass="text-action"/>
+        </HBox>
+    </VBox>
+</StackPane>

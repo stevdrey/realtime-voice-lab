@@ -24,6 +24,8 @@ Select **Comic Creator Coach**, then choose **Start story** on the session butto
 
 After the outline is complete, use **Add** or select a row and choose **Edit item** to revise, move, or remove it. Select a scene to add a panel, or select a panel and choose a fictional speaker to add dialogue. **Undo** restores up to 20 recent revisions. **End story session** clears the storyboard and revisions from the workspace. See [RVL-025](../../issues/58).
 
+Use **Projects** in Comic Creator Coach to save the current storyboard under a made-up name, open it for editing later, or delete a saved copy. Projects are stored locally under `~/.realtime-voice-lab/stories/`. **Export printable PDF…** creates US Letter sheets with scene and action text, dialogue, and blank panels for drawing. Save and export use the story items already shown in the storyboard. See [RVL-026](../../issues/59).
+
 To enable Laya for Comic Creator, put `laya-multilingual.int8.onnx` and `tokenizer.json` from the [pinned Apache-2.0 model bundle](https://huggingface.co/Perfica-Dev/laya-multilingual-base-onnx/tree/128871e7d3167d4d091af0cbfa7ed62e17433d0a) in a local directory. The files are about 397 MiB together. For a checkout using the ignored `.rvl-models/laya` directory, launch with:
 
 ```sh
