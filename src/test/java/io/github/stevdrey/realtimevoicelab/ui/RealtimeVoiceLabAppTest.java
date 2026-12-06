@@ -1914,6 +1914,68 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    @Test
+    void preservesThePastedProjectNameUntilItCanBeNormalizedAndValidated(@TempDir Path directory) throws Exception {
+        var stage = onFxThread(Stage::new);
+        var transport = new FakeTransport();
+        var store = new StoryProjectStore(directory.resolve("stories"));
+        var prefix = "a".repeat(StoryProjectStore.MAX_NAME_LENGTH - 1);
+        var plain = prefix + "e";
+        var accented = prefix + "é";
+        var decomposed = prefix + "e\u0301";
+        var sentinel = new Storyboard.Project(List.of(new Storyboard.Scene(1, "An existing story")));
+        store.save(plain, sentinel, false);
+        try {
+            onFxThread(() -> {
+                startComicProjectsWorkspace(stage, transport, directory, new AtomicReference<>());
+                connectButton(stage).fire();
+                var scene = stage.getScene();
+                var composer = (TextField) scene.lookup("#text-composer");
+                var send = (Button) scene.lookup("#send-text");
+                for (var answer : List.of("2", "Paper fox", "Moon garden")) {
+                    composer.setText(answer);
+                    send.fire();
+                }
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> combo(stage, "#story-project-selection").getItems().contains(plain), "Projects did not load");
+            onFxThread(() -> {
+                var name = (TextField) stage.getScene().lookup("#story-project-name");
+                name.replaceText(0, name.getLength(), decomposed);
+                assertEquals(decomposed, name.getText());
+                projectButton(stage, "save").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).equals("Project saved."), "The decomposed name should save");
+            assertEquals(sentinel, store.load(plain));
+            assertEquals(2, store.load(accented).items().size());
+            assertEquals(List.of(plain, accented), store.names());
+
+            onFxThread(() -> {
+                var name = (TextField) stage.getScene().lookup("#story-project-name");
+                name.replaceText(0, name.getLength(), accented);
+                projectButton(stage, "save").fire();
+                assertTrue(projectFeedback(stage).contains("Replace the saved project “" + accented + "”"));
+                projectButton(stage, "cancel").fire();
+
+                var oversized = decomposed + "x";
+                name.replaceText(0, name.getLength(), oversized);
+                assertEquals(oversized, name.getText());
+                projectButton(stage, "save").fire();
+                assertTrue(projectFeedback(stage).contains("Use 1–40"));
+                return null;
+            });
+            assertEquals(List.of(plain, accented), store.names());
+            assertTrue(transport.attempts.isEmpty());
+        } finally {
+            onFxThread(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"save, true, false", "export, true, false", "save, false, false", "export, false, false", "save, true, true"})
     void defersWindowCloseUntilAStoryWriteFinishes(String action, boolean succeeds, boolean forceClose, @TempDir Path directory)

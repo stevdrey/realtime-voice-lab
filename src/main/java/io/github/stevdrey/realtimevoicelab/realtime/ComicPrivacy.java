@@ -1,9 +1,11 @@
 package io.github.stevdrey.realtimevoicelab.realtime;
 
 import static io.github.stevdrey.realtimevoicelab.realtime.ComicPrivacyPatterns.*;
+import static java.util.stream.Collectors.joining;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -133,9 +135,14 @@ final class ComicPrivacy {
             "eighty", "ninety");
     private static final Pattern PHONE_DIGIT = Pattern.compile(
             "(?U)(?:(?<repeat>double|doble)\\h+)?(?<value>\\d|\\p{L}+)");
-    private static final Pattern TRAILING_DISCLOSURE = Pattern.compile("(?:" + PERSONAL_MARKER.pattern()
+    private static final String DISCLOSURE_LEAD_IN = "(?:" + PERSONAL_MARKER.pattern()
             + "|" + ALIAS_OWNER.pattern() + "|" + SCHOOL_OWNER.pattern() + "|" + ROUTINE_OWNER.pattern()
-            + "|" + COLON_NAME_LABEL + "|" + FICTIONAL_CONTACT_LABEL.pattern() + ")\\s*:?\\s*$", PERSONAL_MARKER.flags());
+            + "|" + COLON_NAME_LABEL + "|" + FICTIONAL_CONTACT_LABEL.pattern() + ")\\s*:?\\s*";
+    private static final Pattern TRAILING_DISCLOSURE = Pattern.compile(DISCLOSURE_LEAD_IN + "$", PERSONAL_MARKER.flags());
+    private static final Pattern REDACTED_DISCLOSURE = Pattern.compile(DISCLOSURE_LEAD_IN
+            + Arrays.stream(Kind.values()).flatMap(kind -> Arrays.stream(Language.values()).map(kind::placeholder))
+                    .distinct().map(Pattern::quote).collect(joining("|", "(?:", ")"))
+            + "(?=$|[.!?,;:'\"»)]| +(?:and|or|but|y|o|pero)\\b)", PERSONAL_MARKER.flags());
     private static final Pattern DISCLOSURE_CONNECTORS = Pattern.compile(
             "(?iu)\\b(?:and|or|y|o)\\b|[\\s\\p{P}|=+&]+");
     private static final String SPEAKER_WORD = "[\\p{L}\\p{M}]+(?:[-'’][\\p{L}\\p{M}]+)*";
@@ -154,6 +161,11 @@ final class ComicPrivacy {
 
     ComicPrivacy(Judge judge) {
         this.judge = judge;
+    }
+
+    static String withoutRedactedDisclosures(String text) {
+        // Match only a known redaction in place of a disclosure value. The surrounding story is still reviewed.
+        return REDACTED_DISCLOSURE.matcher(text).replaceAll("; ");
     }
 
     Result review(Input input) throws Exception {

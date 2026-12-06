@@ -74,7 +74,6 @@ public final class StoryProjectsController {
         opener.managedProperty().bind(opener.visibleProperty());
         overlay.managedProperty().bind(overlay.visibleProperty());
         confirmation.managedProperty().bind(confirmation.visibleProperty());
-        name.setTextFormatter(TextInputLimit.formatter(StoryProjectStore.MAX_NAME_LENGTH));
         projects.valueProperty().addListener((observable, before, after) -> {
             if (after != null) {
                 name.setText(after);
@@ -158,6 +157,7 @@ public final class StoryProjectsController {
     private void save() {
         final String target;
         try {
+            // Validate the full edit after Unicode normalization. Truncation can change the file it targets.
             target = StoryProjectStore.normalizeName(name.getText());
         } catch (IllegalArgumentException invalid) {
             feedback.setText(invalid.getMessage());
@@ -310,7 +310,7 @@ public final class StoryProjectsController {
                 closeAfterWrite = null;
                 feedback.setText(switch (task.getException()) {
                     case StoryProjectStore.ProjectPublicationException unavailable -> unavailable.getMessage();
-                    case ComicPdfExporter.PdfRestoreException damaged -> damaged.getMessage();
+                    case ComicPdfExporter.PdfExportException exportFailed -> exportFailed.getMessage();
                     default -> failure;
                 });
                 updateActions();

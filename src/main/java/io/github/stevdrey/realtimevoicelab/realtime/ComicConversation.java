@@ -18,9 +18,6 @@ final class ComicConversation {
     private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
     private static final String IDENTITY_LABEL = "my (?:" + NAME_LABEL + "|" + SCHOOL_LABEL + ")";
     private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
-    private static final Pattern REDACTED_IDENTITY = Pattern.compile("(?iu)\\bmy (?:(?:real|full) )?(?:"
-            + NAME_LABEL + " \\[(?:a name|un nombre)\\]|" + SCHOOL_LABEL + " \\[(?:a school|una escuela)\\])"
-            + "(?=$|[.!?,;:'\"])");
     private static final List<ComicPrivacy.Turn> FICTIONAL_CHARACTER = List.of(new ComicPrivacy.Turn("assistant",
             "What is the fictional character's name?", ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME));
     private static final String PERSONAL_PRONOUN = "(?:i(?:'m|'ve|'ll|'d)?|me|my|mine|myself|self|"
@@ -209,8 +206,7 @@ final class ComicConversation {
             if (cased == null) {
                 return false;
             }
-            // A placeholder that the coach already emitted contains no value to disclose.
-            var reviewText = REDACTED_IDENTITY.matcher(cased).replaceAll("[redacted]");
+            var reviewText = ComicPrivacy.withoutRedactedDisclosures(cased);
             var context = item.kind() == Storyboard.Kind.CHARACTER ? FICTIONAL_CHARACTER : List.<ComicPrivacy.Turn>of();
             var result = ComicPrivacyWorker.reviewRules(new ComicPrivacy.Input(reviewText, context,
                     ComicPrivacy.Language.detect(reviewText), hasPrivateDetails(reviewText)));

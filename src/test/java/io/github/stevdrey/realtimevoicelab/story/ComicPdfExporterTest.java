@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -12,6 +13,7 @@ import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import org.apache.pdfbox.Loader;
@@ -23,6 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -123,8 +127,10 @@ class ComicPdfExporterTest {
         assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(newPdf));
     }
 
-    @Test
-    void restoresTheOriginalBytesAfterAnInjectedPartialWrite() throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void restoresTheOriginalBytesOrKeepsARecoveryCopyAfterAnInjectedPartialWrite(boolean rollbackFails)
+            throws IOException {
         var destination = Files.writeString(directory.resolve("shared.pdf"), "Original PDF data");
         try (var file = Files.newByteChannel(destination, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             var fault = new SeekableByteChannel() {
@@ -149,13 +155,96 @@ class ComicPdfExporterTest {
                         file.write(buffer.slice(0, 3));
                         throw new IOException("Synthetic partial write");
                     }
+                    if (rollbackFails) {
+                        throw new IOException("Synthetic rollback failure");
+                    }
                     return file.write(buffer);
                 }
             };
             var failure = assertThrows(IOException.class,
                     () -> new ComicPdfExporter().replaceContents(fault, "Incomplete replacement".getBytes(StandardCharsets.UTF_8)));
-            assertEquals("Synthetic partial write", failure.getMessage());
+            if (rollbackFails) {
+                var recovery = ((ComicPdfExporter.PdfRestoreException) failure).recoveryFile();
+                try {
+                    assertEquals("Original PDF data", Files.readString(recovery));
+                    assertTrue(failure.getMessage().contains(recovery.toString()));
+                    assertEquals("Synthetic rollback failure", failure.getCause().getSuppressed()[0].getMessage());
+                } finally {
+                    Files.deleteIfExists(recovery);
+                }
+            } else {
+                assertEquals("Synthetic partial write", failure.getMessage());
+            }
         }
+        assertEquals(rollbackFails ? "Incginal PDF data" : "Original PDF data", Files.readString(destination));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void leavesAnExistingFileWithSpecialPermissionBitsUntouched() throws IOException {
+        var destination = Files.writeString(directory.resolve("shared.pdf"), "Original PDF data");
+        Files.setAttribute(destination, "unix:mode", 04644);
+        var story = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+
+        var blocked = assertThrows(ComicPdfExporter.PdfExportException.class,
+                () -> new ComicPdfExporter().export(story, destination));
+
+        assertTrue(blocked.getMessage().contains("special permission bits"));
+        assertEquals(04644, (int) Files.getAttribute(destination, "unix:mode") & 07777);
         assertEquals("Original PDF data", Files.readString(destination));
+    }
+
+    @Test
+    void publishesANewPdfOnlyAfterWritingTheWholeStagingFile() throws IOException {
+        var destination = directory.resolve("new.pdf");
+        new ComicPdfExporter().writeNewPdf(destination, staged -> {
+            staged.write("First half ".getBytes(StandardCharsets.UTF_8));
+            staged.flush();
+            assertFalse(Files.exists(destination), "Readers must not see a partially written destination");
+            staged.write("second half".getBytes(StandardCharsets.UTF_8));
+        });
+        assertEquals("First half second half", Files.readString(destination));
+        try (var entries = Files.list(directory)) {
+            assertEquals(List.of(destination), entries.toList());
+        }
+    }
+
+    @Test
+    void leavesNoIncompletePdfOnFailureAndPreservesACompetingDestination() throws IOException {
+        var destination = directory.resolve("new.pdf");
+        var exporter = new ComicPdfExporter();
+        assertThrows(IOException.class, () -> exporter.writeNewPdf(destination, staged -> {
+            staged.write("Incomplete".getBytes(StandardCharsets.UTF_8));
+            throw new IOException("Synthetic staging failure");
+        }));
+        assertFalse(Files.exists(destination));
+        try (var entries = Files.list(directory)) {
+            assertEquals(List.of(), entries.toList());
+        }
+
+        var conflict = assertThrows(ComicPdfExporter.PdfExportException.class, () -> exporter.writeNewPdf(destination, staged -> {
+            staged.write("Other export".getBytes(StandardCharsets.UTF_8));
+            Files.writeString(destination, "Winning PDF");
+        }));
+        assertTrue(conflict.getMessage().contains("occupies"));
+        assertEquals("Winning PDF", Files.readString(destination));
+        try (var entries = Files.list(directory)) {
+            assertEquals(List.of(destination), entries.toList());
+        }
+    }
+
+    @Test
+    void reportsWhenAtomicPublicationIsUnavailable() throws IOException {
+        try (var filesystem = FileSystems.newFileSystem(directory.resolve("exports.zip"), Map.of("create", "true"))) {
+            var destination = filesystem.getPath("/new.pdf");
+            var failure = assertThrows(ComicPdfExporter.PdfExportException.class,
+                    () -> new ComicPdfExporter().writeNewPdf(destination,
+                            staged -> staged.write("Complete PDF".getBytes(StandardCharsets.UTF_8))));
+            assertTrue(failure.getMessage().contains("hard-link support"));
+            assertFalse(Files.exists(destination));
+            try (var entries = Files.list(destination.getParent())) {
+                assertEquals(List.of(), entries.toList());
+            }
+        }
     }
 }

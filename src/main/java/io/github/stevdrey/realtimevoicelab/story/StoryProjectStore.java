@@ -1,14 +1,10 @@
 package io.github.stevdrey.realtimevoicelab.story;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
@@ -115,7 +111,11 @@ public final class StoryProjectStore {
         if (content.length > MAX_BYTES) {
             throw new InvalidProjectException();
         }
-        write(path, replace, output -> output.write(content));
+        try {
+            StagedFile.write(path, ".rvl-story-", replace, output -> output.write(content));
+        } catch (StagedFile.PublicationException unavailable) {
+            throw new ProjectPublicationException(unavailable);
+        }
     }
 
     public void delete(String name) throws IOException {
@@ -130,45 +130,12 @@ public final class StoryProjectStore {
         return directory.resolve(PREFIX + normalizeName(name) + SUFFIX);
     }
 
-    /** Stage data in the same directory, so an interrupted write keeps the previous file intact. */
-    static void write(Path destination, boolean replace, WriteContent content) throws IOException {
-        var path = destination.toAbsolutePath();
-        var temp = Files.createTempFile(path.getParent(), ".rvl-story-", ".tmp");
-        try {
-            try (var output = Files.newOutputStream(temp)) {
-                content.writeTo(output);
-            }
-            if (replace) {
-                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } else {
-                publishNew(temp, path);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-    }
-
-    private static void publishNew(Path temp, Path path) throws IOException {
-        try {
-            // Publish the complete file only if the name is still free, in one filesystem operation.
-            Files.createLink(path, temp);
-        } catch (FileAlreadyExistsException taken) {
-            throw taken;
-        } catch (UnsupportedOperationException | FileSystemException noLinks) {
-            throw new ProjectPublicationException(noLinks);
-        }
-    }
-
     public static final class ProjectPublicationException extends IOException {
         private ProjectPublicationException(Exception cause) {
             super("Could not save atomically. Check folder permissions and hard-link support.", cause);
         }
     }
 
-    @FunctionalInterface
-    interface WriteContent {
-        void writeTo(OutputStream output) throws IOException;
-    }
 
     record StoredProject(int version, List<StoredItem> items) {}
 

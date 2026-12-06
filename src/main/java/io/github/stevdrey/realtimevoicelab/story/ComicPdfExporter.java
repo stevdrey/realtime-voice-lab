@@ -12,17 +12,15 @@ import java.io.IOException;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.text.AttributedString;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
 
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard.Item;
@@ -49,6 +47,7 @@ public final class ComicPdfExporter {
         if (!project.hasScenes()) {
             throw new IllegalArgumentException("Add a scene before exporting");
         }
+        boolean newDestination = Files.notExists(destination, LinkOption.NOFOLLOW_LINKS);
         var characters = new HashMap<Long, String>();
         var children = new HashMap<Long, List<Item>>();
         var scenes = new ArrayList<Storyboard.Scene>();
@@ -80,73 +79,93 @@ public final class ComicPdfExporter {
                     }
                 }
             }
-            // Render fully first, then write in place so the chosen file keeps its permissions and links.
-            var rendered = new ByteArrayOutputStream();
-            document.save(rendered);
-            writePdf(destination, rendered.toByteArray());
+            if (newDestination) {
+                writeNewPdf(destination, document::save);
+            } else {
+                // Render fully before updating an existing file so it can keep its identity and permissions.
+                var rendered = new ByteArrayOutputStream();
+                document.save(rendered);
+                replacePdf(destination, rendered.toByteArray());
+            }
         }
     }
 
-    private void writePdf(Path destination, byte[] rendered) throws IOException {
-        if (Files.notExists(destination, LinkOption.NOFOLLOW_LINKS)) {
-            var parent = destination.toAbsolutePath().getParent();
-            FileAttribute<?>[] attributes = Files.getFileStore(parent).supportsFileAttributeView("posix")
-                    ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))}
-                    : new FileAttribute<?>[0];
-            var newFile = Files.newByteChannel(destination, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
-                    attributes);
-            try (newFile) {
-                Channels.newOutputStream(newFile).write(rendered);
-            } catch (IOException failed) {
-                try {
-                    Files.deleteIfExists(destination);
-                } catch (IOException cleanup) {
-                    failed.addSuppressed(cleanup);
-                }
-                throw failed;
-            }
-            return;
+    void writeNewPdf(Path destination, StagedFile.Content content) throws IOException {
+        try {
+            StagedFile.write(destination, ".rvl-pdf-", false, content);
+        } catch (FileAlreadyExistsException taken) {
+            throw new PdfExportException("A file now occupies that PDF destination. Choose a different name.", taken);
+        } catch (StagedFile.PublicationException unavailable) {
+            throw new PdfExportException("Could not publish the PDF atomically. Check folder permissions and hard-link support.",
+                    unavailable);
         }
-        if (!Files.isRegularFile(destination)) {
+    }
+
+    private void replacePdf(Path destination, byte[] rendered) throws IOException {
+        var target = destination.toRealPath();
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("The PDF destination must be a regular file");
         }
-        try (var file = FileChannel.open(destination, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        try (var file = FileChannel.open(target, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var lock = file.lock()) {
+            if (target.getFileSystem().supportedFileAttributeViews().contains("unix")
+                    && ((int) Files.getAttribute(target, "unix:mode", LinkOption.NOFOLLOW_LINKS) & 07000) != 0) {
+                throw new PdfExportException("The existing PDF has special permission bits. Choose a different file.", null);
+            }
             replaceContents(file, rendered);
         }
     }
 
     /** Keep the file's identity and keep a private backup outside the destination directory. */
     void replaceContents(SeekableByteChannel file, byte[] rendered) throws IOException {
-        var backup = Files.createTempFile("rvl-pdf-", ".bak");
+        var backup = Files.createTempFile("rvl-pdf-recovery-", ".pdf");
+        boolean keepBackup = false;
         try {
             file.position(0);
             try (var copy = Files.newOutputStream(backup)) {
                 Channels.newInputStream(file).transferTo(copy);
             }
             var output = Channels.newOutputStream(file);
+            keepBackup = true;
             try {
                 file.position(0);
                 output.write(rendered);
                 file.truncate(rendered.length);
+                keepBackup = false;
             } catch (IOException failed) {
                 try (var original = Files.newInputStream(backup)) {
                     file.position(0);
                     file.truncate(original.transferTo(output));
                 } catch (IOException rollback) {
                     failed.addSuppressed(rollback);
-                    throw new PdfRestoreException(failed);
+                    throw new PdfRestoreException(backup, failed);
                 }
+                keepBackup = false;
                 throw failed;
             }
         } finally {
-            Files.deleteIfExists(backup);
+            if (!keepBackup) {
+                Files.deleteIfExists(backup);
+            }
         }
     }
 
-    public static final class PdfRestoreException extends IOException {
-        private PdfRestoreException(IOException cause) {
-            super("PDF export failed and the previous contents could not be restored.", cause);
+    public static sealed class PdfExportException extends IOException permits PdfRestoreException {
+        private PdfExportException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    public static final class PdfRestoreException extends PdfExportException {
+        private final Path recoveryFile;
+
+        private PdfRestoreException(Path recoveryFile, IOException cause) {
+            super("PDF export failed. The original was kept in " + recoveryFile, cause);
+            this.recoveryFile = recoveryFile;
+        }
+
+        public Path recoveryFile() {
+            return recoveryFile;
         }
     }
 

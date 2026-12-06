@@ -77,7 +77,7 @@ class StoryProjectStoreTest {
                         + "\"speakerId\":0,\"text\":\"Moon garden " + writer + "\"}]}";
                 results.add(workers.submit(() -> {
                     try {
-                        StoryProjectStore.write(target, false, output -> {
+                        StagedFile.write(target, ".rvl-story-", false, output -> {
                             output.write(story.getBytes(StandardCharsets.UTF_8));
                             staged.countDown();
                             try {
