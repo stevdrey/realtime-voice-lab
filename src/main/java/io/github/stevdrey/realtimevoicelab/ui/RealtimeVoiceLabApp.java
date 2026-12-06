@@ -17,6 +17,7 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 
 public final class RealtimeVoiceLabApp extends Application {
     private WorkspaceController workspace;
@@ -79,6 +80,11 @@ public final class RealtimeVoiceLabApp extends Application {
         stage.setMinHeight(520);
         stage.setScene(scene);
         workspace.watchFocus(windowFocus);
+        stage.addEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, event -> {
+            if (workspace.deferCloseWhileWritingStory(stage::close)) {
+                event.consume();
+            }
+        });
         stage.setOnHidden(event -> stop());
         stage.show();
     }

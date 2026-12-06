@@ -674,6 +674,10 @@ public final class WorkspaceController {
         renderSession();
     }
 
+    boolean deferCloseWhileWritingStory(Runnable closeWindow) {
+        return storyProjectsController.deferCloseWhileWriting(closeWindow);
+    }
+
     void dispose() {
         if (disposed) {
             return;

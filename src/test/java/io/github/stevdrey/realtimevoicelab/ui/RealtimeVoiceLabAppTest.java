@@ -89,6 +89,7 @@ import javafx.scene.text.Font;
 import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 
 import org.apache.pdfbox.Loader;
 import org.junit.jupiter.api.BeforeAll;
@@ -1908,6 +1909,81 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 first.close();
                 restarted.close();
+                return null;
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"save, true", "export, true", "save, false", "export, false"})
+    void defersWindowCloseUntilAStoryWriteFinishes(String action, boolean succeeds, @TempDir Path directory)
+            throws Exception {
+        var stage = onFxThread(Stage::new);
+        var transport = new FakeTransport();
+        var store = new StoryProjectStore(directory.resolve("stories"));
+        var pdf = directory.resolve("comic.pdf");
+        boolean saving = action.equals("save");
+        var output = saving ? directory.resolve("stories/story-moon garden.json") : pdf;
+        var filePresentWhenHidden = new AtomicBoolean();
+        if (!succeeds) {
+            Files.createDirectories(output);
+        }
+        try {
+            onFxThread(() -> {
+                startComicProjectsWorkspace(stage, transport, directory, new AtomicReference<>(pdf));
+                stage.addEventHandler(WindowEvent.WINDOW_HIDDEN,
+                        event -> filePresentWhenHidden.set(Files.isRegularFile(output)));
+                connectButton(stage).fire();
+                var scene = stage.getScene();
+                var composer = (TextField) scene.lookup("#text-composer");
+                var send = (Button) scene.lookup("#send-text");
+                for (var answer : List.of("2", "Paper fox", "Moon garden")) {
+                    composer.setText(answer);
+                    send.fire();
+                }
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).equals("No saved projects."), "Projects did not load");
+            onFxThread(() -> {
+                ((TextField) stage.getScene().lookup("#story-project-name")).setText("Moon Garden");
+                var write = projectButton(stage, action);
+                assertFalse(write.isDisabled());
+                write.fire();
+                // Dispatch the title-bar close request before the FX thread can handle task completion.
+                Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
+                assertTrue(stage.isShowing(), "The window must remain alive while the write is pending");
+                assertTrue(projectFeedback(stage).contains("before closing"));
+                return null;
+            });
+            if (succeeds) {
+                awaitOnFxThread(() -> !stage.isShowing(), "The deferred close did not happen");
+                assertTrue(filePresentWhenHidden.get(), "The output must exist before the window closes");
+                if (saving) {
+                    assertEquals(2, store.load("Moon Garden").items().size());
+                } else {
+                    try (var document = Loader.loadPDF(pdf.toFile())) {
+                        assertEquals(1, document.getNumberOfPages());
+                    }
+                }
+            } else {
+                var failure = saving ? "Project could not be saved" : "The comic PDF could not be exported";
+                awaitOnFxThread(() -> projectFeedback(stage).startsWith(failure), "The write failure was not shown");
+                onFxThread(() -> {
+                    assertTrue(stage.isShowing(), "A failed write must leave the error visible");
+                    Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
+                    assertFalse(stage.isShowing(), "The user can close again after seeing the error");
+                    return null;
+                });
+                assertTrue(Files.isDirectory(output));
+            }
+            try (var files = Files.list(output.getParent())) {
+                assertEquals(List.of(output), files.toList());
+            }
+            assertTrue(transport.attempts.isEmpty());
+        } finally {
+            onFxThread(() -> {
+                stage.close();
                 return null;
             });
         }

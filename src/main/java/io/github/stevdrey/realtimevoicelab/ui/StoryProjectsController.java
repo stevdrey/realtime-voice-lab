@@ -28,8 +28,10 @@ import javafx.stage.FileChooser;
 import javafx.stage.Window;
 
 public final class StoryProjectsController {
-    private final ExecutorService io =
-            Executors.newSingleThreadExecutor(Thread.ofVirtual().name("rvl-story-projects").factory());
+    private enum Operation { READ, WRITE }
+
+    private final ExecutorService reads =
+            Executors.newSingleThreadExecutor(Thread.ofVirtual().name("rvl-story-project-read").factory());
     private final ComicPdfExporter exporter = new ComicPdfExporter();
     private StoryProjectStore store;
     private RealtimeSession session;
@@ -38,8 +40,9 @@ public final class StoryProjectsController {
     private Button opener;
     private VBox workspace;
     private StoryboardView view;
-    private Task<?> pending;
+    private Operation pending;
     private Runnable confirmedAction;
+    private Runnable closeAfterWrite;
     private boolean disposed;
 
     @FXML private StackPane overlay;
@@ -123,7 +126,7 @@ public final class StoryProjectsController {
         }
         overlay.setVisible(true);
         workspace.setDisable(true);
-        runIo(store::names, names -> {
+        runIo(Operation.READ, store::names, names -> {
             projects.getItems().setAll(names);
             feedback.setText(names.isEmpty() ? "No saved projects." : "");
         }, "Saved projects could not be listed.");
@@ -164,7 +167,7 @@ public final class StoryProjectsController {
                 return;
             }
             var project = new Storyboard.Project(expected.items());
-            runIo(() -> {
+            runIo(Operation.WRITE, () -> {
                 store.save(target, project, replace);
                 return target;
             }, saved -> {
@@ -187,7 +190,7 @@ public final class StoryProjectsController {
     private void open() {
         var selected = projects.getValue();
         var expected = view == null ? null : view.state();
-        Runnable open = () -> runIo(() -> store.load(selected), project -> {
+        Runnable open = () -> runIo(Operation.READ, () -> store.load(selected), project -> {
             if (!session.openStoryProject(expected, project)) {
                 feedback.setText("The story session changed. Review the workspace before opening a project.");
                 return;
@@ -205,7 +208,7 @@ public final class StoryProjectsController {
     @FXML
     private void delete() {
         var selected = projects.getValue();
-        ask("Delete project", "Delete the saved project “" + selected + "” from this computer?", () -> runIo(() -> {
+        ask("Delete project", "Delete the saved project “" + selected + "” from this computer?", () -> runIo(Operation.WRITE, () -> {
             store.delete(selected);
             return selected;
         }, removed -> {
@@ -231,7 +234,7 @@ public final class StoryProjectsController {
             return;
         }
         var project = new Storyboard.Project(expected.items());
-        runIo(() -> {
+        runIo(Operation.WRITE, () -> {
             exporter.export(project, destination);
             return destination;
         }, saved -> feedback.setText("PDF exported."), "The comic PDF could not be exported.");
@@ -270,22 +273,26 @@ public final class StoryProjectsController {
         updateActions();
     }
 
-    private <T> void runIo(Callable<T> work, Consumer<T> onSuccess, String failure) {
+    private <T> void runIo(Operation operation, Callable<T> work, Consumer<T> onSuccess, String failure) {
         var task = new Task<T>() {
             @Override
             protected T call() throws Exception {
                 return work.call();
             }
         };
-        pending = task;
+        pending = operation;
         feedback.setText("Working…");
         updateActions();
         task.setOnSucceeded(event -> {
             if (!disposed) {
                 pending = null;
+                var deferredClose = closeAfterWrite;
+                closeAfterWrite = null;
                 onSuccess.accept(task.getValue());
                 updateActions();
-                if (overlay.isVisible()) {
+                if (deferredClose != null) {
+                    deferredClose.run();
+                } else if (overlay.isVisible()) {
                     closeButton.requestFocus();
                 }
             }
@@ -293,20 +300,36 @@ public final class StoryProjectsController {
         task.setOnFailed(event -> {
             if (!disposed) {
                 pending = null;
+                closeAfterWrite = null;
                 feedback.setText(failure);
                 updateActions();
                 closeButton.requestFocus();
             }
         });
-        io.execute(task);
+        if (operation == Operation.WRITE) {
+            // An accepted write must reach its commit and cleanup even if JavaFX is shut down directly.
+            Thread.ofPlatform().daemon(false).name("rvl-story-project-write").start(task);
+        } else {
+            reads.execute(task);
+        }
+    }
+
+    boolean deferCloseWhileWriting(Runnable closeWindow) {
+        if (pending != Operation.WRITE) {
+            return false;
+        }
+        closeAfterWrite = closeWindow;
+        feedback.setText("Finishing the file operation before closing…");
+        return true;
     }
 
     void dispose() {
         disposed = true;
         pending = null;
+        closeAfterWrite = null;
         view = null;
         clearDialog();
-        io.shutdown();
+        reads.shutdownNow();
     }
 
     static Path choosePdfDestination(Window owner) {

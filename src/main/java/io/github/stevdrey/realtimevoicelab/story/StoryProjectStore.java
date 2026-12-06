@@ -95,8 +95,8 @@ public final class StoryProjectStore {
     public void save(String name, Project project, boolean replace) throws IOException {
         var path = projectPath(name);
         Files.createDirectories(directory);
-        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-                && (!replace || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))) {
+        if (replace && Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("The project cannot be replaced");
         }
         var stored = new StoredProject(VERSION, project.items().stream().map(StoredItem::from).toList());
@@ -130,7 +130,8 @@ public final class StoryProjectStore {
             if (replace) {
                 Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } else {
-                Files.move(temp, path);
+                // Publish the complete file only if the name is still free, in one filesystem operation.
+                Files.createLink(path, temp);
             }
         } finally {
             Files.deleteIfExists(temp);

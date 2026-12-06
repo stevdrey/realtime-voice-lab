@@ -1,9 +1,16 @@
 package io.github.stevdrey.realtimevoicelab.story;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
@@ -17,6 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StoryProjectStoreTest {
     @TempDir Path directory;
@@ -50,6 +58,59 @@ class StoryProjectStoreTest {
         reopened.delete("Jardín Lunar");
         assertEquals(List.of(), store.names());
         assertThrows(StoryProjectStore.InvalidProjectException.class, () -> store.load("jardín lunar"));
+    }
+
+    @Test
+    void concurrentNewProjectCommitsPublishExactlyOneCompleteFile() throws Exception {
+        var target = directory.resolve("story-moon garden.json");
+        int writers = 8;
+        var staged = new CountDownLatch(writers);
+        var commit = new CountDownLatch(1);
+        var results = new ArrayList<Future<String>>();
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int writer = 0; writer < writers; writer++) {
+                var story = "{\"version\":1,\"items\":[{\"kind\":\"SCENE\",\"id\":1,\"parentId\":0,"
+                        + "\"speakerId\":0,\"text\":\"Moon garden " + writer + "\"}]}";
+                results.add(workers.submit(() -> {
+                    try {
+                        StoryProjectStore.write(target, false, output -> {
+                            output.write(story.getBytes(StandardCharsets.UTF_8));
+                            staged.countDown();
+                            try {
+                                assertTrue(commit.await(5, TimeUnit.SECONDS), "Writers did not start committing");
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw new IOException(interrupted);
+                            }
+                        });
+                        return story;
+                    } catch (FileAlreadyExistsException lostRace) {
+                        return null;
+                    }
+                }));
+            }
+            try {
+                assertTrue(staged.await(5, TimeUnit.SECONDS), "Writers did not finish staging");
+                assertFalse(Files.exists(target));
+            } finally {
+                commit.countDown();
+            }
+
+            var winners = new ArrayList<String>();
+            for (var result : results) {
+                var story = result.get(5, TimeUnit.SECONDS);
+                if (story != null) {
+                    winners.add(story);
+                }
+            }
+            assertEquals(1, winners.size());
+            assertEquals(winners.getFirst(), Files.readString(target));
+            assertEquals(1, new StoryProjectStore(directory).load("Moon Garden").items().size());
+        }
+        try (var paths = Files.list(directory)) {
+            assertEquals(List.of(target), paths.toList());
+        }
     }
 
     @ParameterizedTest
