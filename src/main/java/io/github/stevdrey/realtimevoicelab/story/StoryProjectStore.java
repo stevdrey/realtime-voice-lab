@@ -2,6 +2,8 @@ package io.github.stevdrey.realtimevoicelab.story;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -47,11 +49,20 @@ public final class StoryProjectStore {
     }
 
     public static String normalizeName(String name) {
-        var normalized = Normalizer.normalize(name.strip().toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
+        var source = Normalizer.normalize(name.strip(), Normalizer.Form.NFC);
+        var normalized = lower(source);
+        if (source.length() <= MAX_NAME_LENGTH && normalized.length() > MAX_NAME_LENGTH) {
+            // Keep existing filenames. Only fold a dotted I to plain i when its expansion would exceed the limit.
+            normalized = lower(source.replace('\u0130', 'i'));
+        }
         if (normalized.length() > MAX_NAME_LENGTH || !NAME.matcher(normalized).matches()) {
             throw new IllegalArgumentException("Use 1–40 letters, digits, spaces, hyphens or underscores, starting with a letter or digit.");
         }
         return normalized;
+    }
+
+    private static String lower(String text) {
+        return Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
     }
 
     public List<String> names() throws IOException {
@@ -60,9 +71,9 @@ public final class StoryProjectStore {
                     .map(path -> path.getFileName().toString())
                     .filter(file -> file.startsWith(PREFIX) && file.endsWith(SUFFIX))
                     .map(file -> file.substring(PREFIX.length(), file.length() - SUFFIX.length()))
-                    .map(name -> Normalizer.normalize(name, Normalizer.Form.NFC))
+                    // Only list names that resolve back to the same file when opened or deleted.
                     .filter(name -> name.length() <= MAX_NAME_LENGTH && NAME.matcher(name).matches() && name.equals(name.strip())
-                            && name.equals(name.toLowerCase(Locale.ROOT)))
+                            && name.equals(lower(name)))
                     .distinct().sorted().toList();
         } catch (NoSuchFileException missing) {
             return List.of();
@@ -130,11 +141,27 @@ public final class StoryProjectStore {
             if (replace) {
                 Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } else {
-                // Publish the complete file only if the name is still free, in one filesystem operation.
-                Files.createLink(path, temp);
+                publishNew(temp, path);
             }
         } finally {
             Files.deleteIfExists(temp);
+        }
+    }
+
+    private static void publishNew(Path temp, Path path) throws IOException {
+        try {
+            // Publish the complete file only if the name is still free, in one filesystem operation.
+            Files.createLink(path, temp);
+        } catch (FileAlreadyExistsException taken) {
+            throw taken;
+        } catch (UnsupportedOperationException | FileSystemException noLinks) {
+            throw new ProjectPublicationException(noLinks);
+        }
+    }
+
+    public static final class ProjectPublicationException extends IOException {
+        private ProjectPublicationException(Exception cause) {
+            super("Could not save atomically. Check folder permissions and hard-link support.", cause);
         }
     }
 

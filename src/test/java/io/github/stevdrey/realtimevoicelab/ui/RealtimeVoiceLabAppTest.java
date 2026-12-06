@@ -1915,8 +1915,8 @@ class RealtimeVoiceLabAppTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"save, true", "export, true", "save, false", "export, false"})
-    void defersWindowCloseUntilAStoryWriteFinishes(String action, boolean succeeds, @TempDir Path directory)
+    @CsvSource({"save, true, false", "export, true, false", "save, false, false", "export, false, false", "save, true, true"})
+    void defersWindowCloseUntilAStoryWriteFinishes(String action, boolean succeeds, boolean forceClose, @TempDir Path directory)
             throws Exception {
         var stage = onFxThread(Stage::new);
         var transport = new FakeTransport();
@@ -1954,11 +1954,28 @@ class RealtimeVoiceLabAppTest {
                 Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
                 assertTrue(stage.isShowing(), "The window must remain alive while the write is pending");
                 assertTrue(projectFeedback(stage).contains("before closing"));
+                if (forceClose) {
+                    assertTrue(projectFeedback(stage).contains("risk an incomplete write"));
+                    Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
+                    assertFalse(stage.isShowing(), "A second close request must leave immediately");
+                }
                 return null;
             });
             if (succeeds) {
                 awaitOnFxThread(() -> !stage.isShowing(), "The deferred close did not happen");
-                assertTrue(filePresentWhenHidden.get(), "The output must exist before the window closes");
+                if (forceClose) {
+                    awaitOnFxThread(() -> {
+                        if (!Files.isDirectory(output.getParent())) {
+                            return false;
+                        }
+                        try (var files = Files.list(output.getParent())) {
+                            return files.toList().equals(List.of(output));
+                        }
+                    }, "The test worker did not finish");
+                    assertEquals("", onFxThread(() -> projectFeedback(stage)), "Disposed UI must ignore the write callback");
+                } else {
+                    assertTrue(filePresentWhenHidden.get(), "The output must exist before the window closes");
+                }
                 if (saving) {
                     assertEquals(2, store.load("Moon Garden").items().size());
                 } else {
@@ -1989,6 +2006,27 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    @Test
+    void allowsDirectShutdownAfterTheGracePeriodEvenIfAWriterIsStalled() throws Exception {
+        var stalled = new CountDownLatch(1);
+        var writer = Thread.ofVirtual().start(() -> {
+            try {
+                stalled.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            var shutdown = onFxThread(() -> StoryProjectsController.keepProcessAliveForWrite(writer, Duration.ofMillis(40)));
+            assertFalse(shutdown.isDaemon());
+            assertTrue(shutdown.join(Duration.ofSeconds(2)), "The shutdown grace period must be bounded");
+            assertTrue(writer.isAlive(), "The fixture must still be stalled when the grace period ends");
+        } finally {
+            stalled.countDown();
+            assertTrue(writer.join(Duration.ofSeconds(2)));
+        }
+    }
+
     private void startComicProjectsWorkspace(Stage stage, FakeTransport transport, Path directory,
                                              AtomicReference<Path> pdfDestination) throws Exception {
         new RealtimeVoiceLabApp().start(stage, transport, new FakeMicrophone().microphone(), new FakeSpeaker().playback(),
@@ -2010,15 +2048,12 @@ class RealtimeVoiceLabAppTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "RVL_COMIC_LAYA_MODEL_DIR", matches = ".+")
-    void showsFilteredComicTextWithTheLocalLayaModel() throws Exception {
+    void showsFilteredComicTextWithTheLocalLayaModel(@TempDir Path directory) throws Exception {
         var transport = new FakeTransport();
         var stage = onFxThread(Stage::new);
         try {
             onFxThread(() -> {
-                new RealtimeVoiceLabApp().start(stage, transport);
-                var settings = openSettings(stage);
-                this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
-                ((Button) settings.lookup("#apply-settings")).fire();
+                startComicProjectsWorkspace(stage, transport, directory, new AtomicReference<>());
                 connectButton(stage).fire();
                 var composer = (TextField) stage.getScene().lookup("#text-composer");
                 var send = (Button) stage.getScene().lookup("#send-text");
@@ -2111,10 +2146,43 @@ class RealtimeVoiceLabAppTest {
                     "The character edit should preserve the fictional name", Duration.ofSeconds(15));
             onFxThread(() -> {
                 var scene = stage.getScene();
+                var undo = (Button) scene.lookup("#storyboard-undo");
+                undo.fire();
+                undo.fire();
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).equals("No saved projects."), "Projects did not load");
+            onFxThread(() -> {
+                ((TextField) stage.getScene().lookup("#story-project-name")).setText("Laya round trip");
+                projectButton(stage, "save").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).equals("Project saved."), "The sanitized project was not saved");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                projectButton(stage, "close").fire();
                 connectButton(stage).fire();
                 assertTrue(scene.getRoot().lookupAll(".conversation-turn").isEmpty());
                 assertTrue(((ListView<?>) scene.lookup("#storyboard-items")).getItems().isEmpty());
                 assertTrue(transport.attempts.isEmpty());
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> combo(stage, "#story-project-selection").getItems().contains("laya round trip"),
+                    "The saved project did not appear");
+            onFxThread(() -> {
+                combo(stage, "#story-project-selection").getSelectionModel().selectFirst();
+                projectButton(stage, "open").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> !stage.getScene().lookup("#story-projects-overlay").isVisible(),
+                    "The model-sanitized project should reopen using local rules");
+            onFxThread(() -> {
+                var list = (ListView<?>) stage.getScene().lookup("#storyboard-items");
+                list.getSelectionModel().selectLast();
+                ((MenuButton) stage.getScene().lookup("#storyboard-edit")).getItems().getFirst().fire();
+                assertEquals(revised, ((TextField) stage.getScene().lookup("#storyboard-detail")).getText());
                 return null;
             });
         } finally {

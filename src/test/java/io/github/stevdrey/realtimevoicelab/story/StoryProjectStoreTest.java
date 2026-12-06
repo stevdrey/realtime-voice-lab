@@ -3,10 +3,12 @@ package io.github.stevdrey.realtimevoicelab.story;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 class StoryProjectStoreTest {
     @TempDir Path directory;
@@ -162,5 +165,55 @@ class StoryProjectStoreTest {
         assertThrows(IOException.class, () -> store.load("alias"));
         assertThrows(IOException.class, () -> store.delete("alias"));
         assertEquals("unchanged", Files.readString(outside));
+    }
+
+    @Test
+    void acceptsAFullLengthNameWhoseLowercaseWouldGrow() throws IOException {
+        var name = "\u0130" + "a".repeat(StoryProjectStore.MAX_NAME_LENGTH - 1);
+        var normalized = StoryProjectStore.normalizeName(name);
+        assertEquals(StoryProjectStore.MAX_NAME_LENGTH, normalized.length());
+        var store = new StoryProjectStore(directory);
+        var project = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+        store.save(name, project, false);
+        assertEquals(List.of(normalized), store.names());
+        assertEquals(project, store.load(name));
+        assertThrows(FileAlreadyExistsException.class, () -> store.save(normalized, project, false));
+        assertThrows(IllegalArgumentException.class, () -> store.save(name + "a", project, false));
+        store.delete(normalized);
+        assertEquals(List.of(), store.names());
+
+        store.save("İz", project, false);
+        assertEquals(List.of("i\u0307z"), store.names(), "Short names keep the original Unicode mapping");
+        assertEquals(project, store.load("I\u0307z"));
+    }
+
+    @Test
+    void listsOnlyNamesThatOpenTheSameFile() throws IOException {
+        var store = new StoryProjectStore(directory);
+        var project = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+        store.save("cafe", project, false);
+        Files.copy(directory.resolve("story-cafe.json"), directory.resolve("story-cafe\u0301.json"));
+        assumeFalse(Files.exists(directory.resolve("story-café.json")), "Needs distinct NFC and NFD filenames");
+        assertEquals(List.of("cafe"), store.names());
+        store.save("Café", project, false);
+        assertEquals(List.of("cafe", "café"), store.names());
+        assertEquals(project, store.load("Cafe\u0301"));
+        store.delete("café");
+        assertTrue(Files.exists(directory.resolve("story-cafe\u0301.json")));
+    }
+
+    @Test
+    void reportsUnsupportedAtomicCreationAndRemovesTheStagingFile() throws IOException {
+        try (var filesystem = FileSystems.newFileSystem(directory.resolve("storage.zip"), Map.of("create", "true"))) {
+            var folder = filesystem.getPath("/stories");
+            var store = new StoryProjectStore(folder);
+            var project = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+            var failure = assertThrows(StoryProjectStore.ProjectPublicationException.class,
+                    () -> store.save("Moon Garden", project, false));
+            assertTrue(failure.getMessage().contains("hard-link support"));
+            try (var files = Files.list(folder)) {
+                assertEquals(List.of(), files.toList());
+            }
+        }
     }
 }

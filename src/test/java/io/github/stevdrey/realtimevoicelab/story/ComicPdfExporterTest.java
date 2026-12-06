@@ -2,8 +2,14 @@ package io.github.stevdrey.realtimevoicelab.story;
 
 import java.awt.Color;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,6 +20,8 @@ import org.apache.pdfbox.cos.COSNumber;
 import org.apache.pdfbox.pdfparser.PDFStreamParser;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -79,5 +87,75 @@ class ComicPdfExporterTest {
             assertEquals(List.of("blocked.pdf", "comic.pdf"),
                     entries.map(path -> path.getFileName().toString()).sorted().toList());
         }
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void overwritesTheChosenFileInPlaceAndKeepsItsPermissionsAndLinks() throws IOException {
+        var folder = Files.createDirectory(directory.resolve("shared"));
+        var shared = Files.writeString(folder.resolve("shared.pdf"), "old");
+        var permissions = PosixFilePermissions.fromString("rw-r--r--");
+        Files.setPosixFilePermissions(shared, permissions);
+        var original = Files.readAttributes(shared, PosixFileAttributes.class);
+        var link = Files.createSymbolicLink(directory.resolve("comic.pdf"), shared);
+        var valid = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon garden")));
+
+        var folderPermissions = Files.getPosixFilePermissions(folder);
+        Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
+        try {
+            new ComicPdfExporter().export(valid, link);
+        } finally {
+            Files.setPosixFilePermissions(folder, folderPermissions);
+        }
+
+        assertTrue(Files.isSymbolicLink(link));
+        var updated = Files.readAttributes(shared, PosixFileAttributes.class);
+        assertEquals(permissions, updated.permissions());
+        assertEquals(original.owner(), updated.owner());
+        assertEquals(original.group(), updated.group());
+        assertEquals(original.fileKey(), updated.fileKey());
+        try (var document = Loader.loadPDF(shared.toFile())) {
+            assertEquals(1, document.getNumberOfPages());
+        }
+
+        var newPdf = directory.resolve("new.pdf");
+        new ComicPdfExporter().export(valid, newPdf);
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(newPdf));
+    }
+
+    @Test
+    void restoresTheOriginalBytesAfterAnInjectedPartialWrite() throws IOException {
+        var destination = Files.writeString(directory.resolve("shared.pdf"), "Original PDF data");
+        try (var file = Files.newByteChannel(destination, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            var fault = new SeekableByteChannel() {
+                private boolean firstWrite = true;
+
+                @Override public int read(ByteBuffer buffer) throws IOException { return file.read(buffer); }
+                @Override public long position() throws IOException { return file.position(); }
+                @Override public long size() throws IOException { return file.size(); }
+                @Override public boolean isOpen() { return file.isOpen(); }
+                @Override public void close() throws IOException { file.close(); }
+                @Override public SeekableByteChannel position(long position) throws IOException {
+                    file.position(position);
+                    return this;
+                }
+                @Override public SeekableByteChannel truncate(long size) throws IOException {
+                    file.truncate(size);
+                    return this;
+                }
+                @Override public int write(ByteBuffer buffer) throws IOException {
+                    if (firstWrite) {
+                        firstWrite = false;
+                        file.write(buffer.slice(0, 3));
+                        throw new IOException("Synthetic partial write");
+                    }
+                    return file.write(buffer);
+                }
+            };
+            var failure = assertThrows(IOException.class,
+                    () -> new ComicPdfExporter().replaceContents(fault, "Incomplete replacement".getBytes(StandardCharsets.UTF_8)));
+            assertEquals("Synthetic partial write", failure.getMessage());
+        }
+        assertEquals("Original PDF data", Files.readString(destination));
     }
 }

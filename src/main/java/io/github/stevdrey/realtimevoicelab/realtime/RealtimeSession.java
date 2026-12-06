@@ -483,31 +483,39 @@ public final class RealtimeSession implements AutoCloseable {
         return true;
     }
 
+    public enum ProjectOpen { OPENED, STALE, WITHHELD, FAILED }
+
     /** Imports a saved project from the workspace, using the state seen when the operator selected Open. */
-    public synchronized boolean openStoryProject(Storyboard.State expected, Storyboard.Project project) {
+    public synchronized ProjectOpen openStoryProject(Storyboard.State expected, Storyboard.Project project) {
         Objects.requireNonNull(project);
         if (disposed || settings.role() != RoleDefinition.COMIC_CREATOR_COACH) {
-            return false;
+            return ProjectOpen.STALE;
         }
         var attempt = active;
         if (attempt == null) {
             if (expected != null || status.state() != State.DISCONNECTED && status.state() != State.ERROR) {
-                return false;
+                return ProjectOpen.STALE;
+            }
+            if (!ComicConversation.acceptsProject(project)) {
+                return ProjectOpen.WITHHELD;
             }
             connectSelected(TranscriptionModel.OFF, project);
-            return status.state() == State.READY;
+            return status.state() == State.READY ? ProjectOpen.OPENED : ProjectOpen.FAILED;
         }
         if (status.state() != State.READY || !canStartTurn(attempt) || !withinSessionTime(attempt)) {
-            return false;
+            return ProjectOpen.STALE;
         }
         var comic = attempt.role.comic();
         if (comic == null || comic.storyboardState() != expected) {
-            return false;
+            return ProjectOpen.STALE;
+        }
+        if (!ComicConversation.acceptsProject(project)) {
+            return ProjectOpen.WITHHELD;
         }
         history.clear();
         comic.openProject(project);
         statusChanged.run();
-        return true;
+        return ProjectOpen.OPENED;
     }
 
     private void startComicReview(Attempt attempt, ComicPrivacy.Input input,

@@ -1,6 +1,7 @@
 package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -29,6 +30,7 @@ import javafx.stage.Window;
 
 public final class StoryProjectsController {
     private enum Operation { READ, WRITE }
+    private static final Duration WRITE_SHUTDOWN_WAIT = Duration.ofSeconds(10);
 
     private final ExecutorService reads =
             Executors.newSingleThreadExecutor(Thread.ofVirtual().name("rvl-story-project-read").factory());
@@ -43,6 +45,8 @@ public final class StoryProjectsController {
     private Operation pending;
     private Runnable confirmedAction;
     private Runnable closeAfterWrite;
+    private Thread writer;
+    private boolean forceClose;
     private boolean disposed;
 
     @FXML private StackPane overlay;
@@ -191,12 +195,15 @@ public final class StoryProjectsController {
         var selected = projects.getValue();
         var expected = view == null ? null : view.state();
         Runnable open = () -> runIo(Operation.READ, () -> store.load(selected), project -> {
-            if (!session.openStoryProject(expected, project)) {
-                feedback.setText("The story session changed. Review the workspace before opening a project.");
-                return;
+            switch (session.openStoryProject(expected, project)) {
+                case OPENED -> {
+                    onOpened.run();
+                    close();
+                }
+                case WITHHELD -> feedback.setText("This project has details that can't be shown. Edit the saved file or start a new story.");
+                case FAILED -> feedback.setText("Comic Creator could not start. Check the session status, then try again.");
+                case STALE -> feedback.setText("The story session changed. Review the workspace before opening a project.");
             }
-            onOpened.run();
-            close();
         }, "Project could not be opened. The saved file may be missing or invalid.");
         if (expected == null) {
             open.run();
@@ -301,14 +308,17 @@ public final class StoryProjectsController {
             if (!disposed) {
                 pending = null;
                 closeAfterWrite = null;
-                feedback.setText(failure);
+                feedback.setText(switch (task.getException()) {
+                    case StoryProjectStore.ProjectPublicationException unavailable -> unavailable.getMessage();
+                    case ComicPdfExporter.PdfRestoreException damaged -> damaged.getMessage();
+                    default -> failure;
+                });
                 updateActions();
                 closeButton.requestFocus();
             }
         });
         if (operation == Operation.WRITE) {
-            // An accepted write must reach its commit and cleanup even if JavaFX is shut down directly.
-            Thread.ofPlatform().daemon(false).name("rvl-story-project-write").start(task);
+            writer = Thread.ofPlatform().daemon(true).name("rvl-story-project-write").start(task);
         } else {
             reads.execute(task);
         }
@@ -318,8 +328,12 @@ public final class StoryProjectsController {
         if (pending != Operation.WRITE) {
             return false;
         }
+        if (closeAfterWrite != null) {
+            forceClose = true;
+            return false;
+        }
         closeAfterWrite = closeWindow;
-        feedback.setText("Finishing the file operation before closing…");
+        feedback.setText("Finishing the file operation before closing… Close again to quit and risk an incomplete write.");
         return true;
     }
 
@@ -330,6 +344,22 @@ public final class StoryProjectsController {
         view = null;
         clearDialog();
         reads.shutdownNow();
+        var write = writer;
+        writer = null;
+        if (!forceClose && write != null && write.isAlive()) {
+            keepProcessAliveForWrite(write, WRITE_SHUTDOWN_WAIT);
+        }
+    }
+
+    static Thread keepProcessAliveForWrite(Thread write, Duration wait) {
+        // Keep the process alive briefly on direct shutdown without blocking the FX thread.
+        return Thread.ofPlatform().daemon(false).name("rvl-story-write-shutdown").start(() -> {
+            try {
+                write.join(wait);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     static Path choosePdfDestination(Window owner) {
