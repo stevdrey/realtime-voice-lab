@@ -309,6 +309,7 @@ public final class StoryProjectsController {
                 pending = null;
                 closeAfterWrite = null;
                 feedback.setText(switch (task.getException()) {
+                    case StoryProjectStore.ProjectPrivacyException withheld -> withheld.getMessage();
                     case StoryProjectStore.ProjectPublicationException unavailable -> unavailable.getMessage();
                     case ComicPdfExporter.PdfExportException exportFailed -> exportFailed.getMessage();
                     default -> failure;

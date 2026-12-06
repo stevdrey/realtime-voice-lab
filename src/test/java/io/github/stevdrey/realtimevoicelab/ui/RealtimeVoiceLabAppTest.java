@@ -1801,7 +1801,7 @@ class RealtimeVoiceLabAppTest {
                 connectButton(first).fire();
                 var scene = first.getScene();
                 var composer = (TextField) scene.lookup("#text-composer");
-                for (var idea : List.of("2", "Paper fox", "Moon garden", "The lantern goes out",
+                for (var idea : List.of("2", "Paper fox", "Moon Garden", "The lantern goes out",
                         "The fox finds a star", "The garden shines")) {
                     composer.setText(idea);
                     ((Button) scene.lookup("#send-text")).fire();
@@ -1905,10 +1905,52 @@ class RealtimeVoiceLabAppTest {
                 return null;
             });
             assertTrue(store.names().isEmpty());
+            try (var retained = Loader.loadPDF(printable.toFile())) {
+                assertTrue(retained.getNumberOfPages() >= 1, "Deleting the project leaves its exported PDF readable");
+            }
         } finally {
             onFxThread(() -> {
                 first.close();
                 restarted.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void explainsHowToReviseAStoryThatCannotBeSaved(@TempDir Path directory) throws Exception {
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                startComicProjectsWorkspace(stage, new FakeTransport(), directory, new AtomicReference<>());
+                connectButton(stage).fire();
+                var scene = stage.getScene();
+                var composer = (TextField) scene.lookup("#text-composer");
+                for (var idea : List.of("1", "Paper fox", "Forest School")) {
+                    composer.setText(idea);
+                    ((Button) scene.lookup("#send-text")).fire();
+                }
+                assertTrue(storyboardShows(scene, "Forest School"));
+                ((Button) scene.lookup("#story-projects-button")).fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).equals("No saved projects."), "Projects did not finish loading");
+            onFxThread(() -> {
+                ((TextField) stage.getScene().lookup("#story-project-name")).setText("Paper story");
+                projectButton(stage, "save").fire();
+                return null;
+            });
+            awaitOnFxThread(() -> projectFeedback(stage).contains("Review the scene details"),
+                    "Save did not explain which story detail requires revision");
+            assertTrue(new StoryProjectStore(directory.resolve("stories")).names().isEmpty());
+            onFxThread(() -> {
+                projectButton(stage, "close").fire();
+                assertTrue(storyboardShows(stage.getScene(), "Forest School"));
+                return null;
+            });
+        } finally {
+            onFxThread(() -> {
+                stage.close();
                 return null;
             });
         }

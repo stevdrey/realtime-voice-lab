@@ -31,16 +31,20 @@ final class ComicPrivacyWorker implements AutoCloseable {
     }
 
     ComicPrivacy.Result review(ComicPrivacy.Input input) {
-        return review(policy, input);
+        return review(policy, input, null);
     }
 
     static ComicPrivacy.Result reviewRules(ComicPrivacy.Input input) {
-        return review(RULES_ONLY, input);
+        return review(RULES_ONLY, input, null);
     }
 
-    private static ComicPrivacy.Result review(ComicPrivacy policy, ComicPrivacy.Input input) {
+    static ComicPrivacy.Result reviewProjectItem(ComicPrivacy.Input input, Storyboard.Kind kind) {
+        return review(RULES_ONLY, input, kind);
+    }
+
+    private static ComicPrivacy.Result review(ComicPrivacy policy, ComicPrivacy.Input input, Storyboard.Kind projectItem) {
         try {
-            return policy.review(input);
+            return policy.review(input, projectItem);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (Exception | LinkageError unavailable) {

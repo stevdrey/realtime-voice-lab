@@ -18,7 +18,7 @@ final class ComicConversation {
     private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
     private static final String IDENTITY_LABEL = "my (?:" + NAME_LABEL + "|" + SCHOOL_LABEL + ")";
     private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
-    private static final List<ComicPrivacy.Turn> FICTIONAL_CHARACTER = List.of(new ComicPrivacy.Turn("assistant",
+    static final List<ComicPrivacy.Turn> FICTIONAL_CHARACTER = List.of(new ComicPrivacy.Turn("assistant",
             "What is the fictional character's name?", ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME));
     private static final String PERSONAL_PRONOUN = "(?:i(?:'m|'ve|'ll|'d)?|me|my|mine|myself|self|"
             + "we(?:'re|'ve|'ll|'d)?|us|our|ours|ourself|ourselves|"
@@ -199,21 +199,6 @@ final class ComicConversation {
         return storyboard.state();
     }
 
-    /** Validate imported data without restoring the original session's private review context. */
-    static boolean acceptsProject(Storyboard.Project project) {
-        return project.items().stream().allMatch(item -> {
-            var cased = reviewableText(item.text().strip(), Storyboard.MAX_STORED_CHARS);
-            if (cased == null) {
-                return false;
-            }
-            var reviewText = ComicPrivacy.withoutRedactedDisclosures(cased);
-            var context = item.kind() == Storyboard.Kind.CHARACTER ? FICTIONAL_CHARACTER : List.<ComicPrivacy.Turn>of();
-            var result = ComicPrivacyWorker.reviewRules(new ComicPrivacy.Input(reviewText, context,
-                    ComicPrivacy.Language.detect(reviewText), hasPrivateDetails(reviewText)));
-            return !result.withheld() && result.text().equals(reviewText);
-        });
-    }
-
     void openProject(Storyboard.Project project) {
         storyboard.restore(project);
         step = Step.values().length;
@@ -301,7 +286,7 @@ final class ComicConversation {
         return reviewableText(text, Storyboard.MAX_TEXT_CHARS);
     }
 
-    private static String reviewableText(String text, int maxChars) {
+    static String reviewableText(String text, int maxChars) {
         if (text.length() > maxChars) {
             return null;
         }
@@ -309,7 +294,7 @@ final class ComicConversation {
         return cased.isEmpty() || UNSAFE_REQUEST.matcher(cased.toLowerCase(Locale.ROOT)).find() ? null : cased;
     }
 
-    private static boolean hasPrivateDetails(String cased) {
+    static boolean hasPrivateDetails(String cased) {
         return containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased)
                 || ComicPrivacyPatterns.containsSpokenContact(cased);
     }

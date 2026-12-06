@@ -160,7 +160,8 @@ public final class ComicPdfExporter {
         private final Path recoveryFile;
 
         private PdfRestoreException(Path recoveryFile, IOException cause) {
-            super("PDF export failed. The original was kept in " + recoveryFile, cause);
+            super("PDF export failed. Recover the original from " + recoveryFile
+                    + ". Remove the recovery copy once the original is safe.", cause);
             this.recoveryFile = recoveryFile;
         }
 

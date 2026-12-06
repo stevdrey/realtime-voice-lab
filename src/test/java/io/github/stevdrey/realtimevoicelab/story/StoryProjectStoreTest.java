@@ -64,6 +64,28 @@ class StoryProjectStoreTest {
     }
 
     @Test
+    void rejectsUnreopenableTextBeforeCreatingOrReplacingAProject() throws IOException {
+        var folder = directory.resolve("stories");
+        var store = new StoryProjectStore(folder);
+        var original = new Storyboard.Project(List.of(new Storyboard.Scene(1, "Moon Garden")));
+        var ambiguous = new Storyboard.Project(List.of(new Storyboard.Character(1, "Paper fox"),
+                new Storyboard.Scene(2, "Forest School")));
+
+        var failure = assertThrows(StoryProjectStore.ProjectPrivacyException.class,
+                () -> store.save("Moon story", ambiguous, false));
+        assertTrue(failure.getMessage().contains("Review the scene details"));
+        assertFalse(failure.getMessage().contains("Forest School"));
+        assertFalse(Files.exists(folder));
+
+        store.save("Moon story", original, false);
+        assertThrows(StoryProjectStore.ProjectPrivacyException.class, () -> store.save("Moon story", ambiguous, true));
+        assertEquals(original, store.load("Moon story"));
+        try (var paths = Files.list(folder)) {
+            assertEquals(List.of(folder.resolve("story-moon story.json")), paths.toList());
+        }
+    }
+
+    @Test
     void concurrentNewProjectCommitsPublishExactlyOneCompleteFile() throws Exception {
         var target = directory.resolve("story-moon garden.json");
         int writers = 8;

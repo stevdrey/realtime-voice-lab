@@ -143,6 +143,9 @@ final class ComicPrivacy {
             + Arrays.stream(Kind.values()).flatMap(kind -> Arrays.stream(Language.values()).map(kind::placeholder))
                     .distinct().map(Pattern::quote).collect(joining("|", "(?:", ")"))
             + "(?=$|[.!?,;:'\"»)]| +(?:and|or|but|y|o|pero)\\b)", PERSONAL_MARKER.flags());
+    private static final Pattern NARRATIVE_ENCOUNTER = Pattern.compile(
+            "(?iu)(?:^|[.!?;])\\s*(?:a|an|the|un|una|el|la) "
+            + "(?:[\\p{L}\\p{M}'-]+ ){1,5}(?:meets|greets|finds|follows|encuentra a|saluda a|sigue a) $");
     private static final Pattern DISCLOSURE_CONNECTORS = Pattern.compile(
             "(?iu)\\b(?:and|or|y|o)\\b|[\\s\\p{P}|=+&]+");
     private static final String SPEAKER_WORD = "[\\p{L}\\p{M}]+(?:[-'’][\\p{L}\\p{M}]+)*";
@@ -169,6 +172,10 @@ final class ComicPrivacy {
     }
 
     Result review(Input input) throws Exception {
+        return review(input, null);
+    }
+
+    Result review(Input input, Storyboard.Kind projectItem) throws Exception {
         var normalized = normalize(input.text());
         var text = normalized.text();
         var scope = priorScope(input.history());
@@ -193,6 +200,10 @@ final class ComicPrivacy {
                 throw new InterruptedException();
             }
             var label = attribute(text, candidate, candidates, input.history(), scope);
+            if (label == null && projectItem != null && !input.legacyBlock()
+                    && isFictionalProjectName(text, candidate, projectItem)) {
+                label = Label.FICTION;
+            }
             if (label == null) {
                 var scores = judge.decide(new Input(text, input.history(), input.language(), input.legacyBlock(),
                                 input.locationPrompt()),
@@ -229,6 +240,18 @@ final class ComicPrivacy {
         var originalRanges = protectedDetails.stream().map(normalized::originalRange).toList();
         return new Result(remove(input.text(), originalRanges, input.language()), false, ReviewStatus.ACCEPTED,
                 null, input.language());
+    }
+
+    private boolean isFictionalProjectName(String text, Detail candidate, Storyboard.Kind kind) {
+        if (candidate.kind() != Kind.NAME || REAL_OWNER.matcher(text).find()) {
+            return false;
+        }
+        var prefix = text.substring(0, candidate.start());
+        return switch (kind) {
+            case CHARACTER -> false; // Character labels already have their own fictional prompt.
+            case SCENE -> stripPunctuation(prefix).isEmpty() && stripPunctuation(text.substring(candidate.end())).isEmpty();
+            case PANEL, DIALOGUE -> NARRATIVE_ENCOUNTER.matcher(prefix).find();
+        };
     }
 
     private List<Detail> candidates(String text, Scope scope) {

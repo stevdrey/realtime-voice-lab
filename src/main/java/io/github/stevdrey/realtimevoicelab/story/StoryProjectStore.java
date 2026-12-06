@@ -15,6 +15,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.github.stevdrey.realtimevoicelab.realtime.StoryProjectPrivacy;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard.Item;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard.Kind;
@@ -101,6 +102,10 @@ public final class StoryProjectStore {
 
     public void save(String name, Project project, boolean replace) throws IOException {
         var path = projectPath(name);
+        var rejected = StoryProjectPrivacy.firstRejectedKind(project);
+        if (rejected.isPresent()) {
+            throw new ProjectPrivacyException(rejected.get());
+        }
         Files.createDirectories(directory);
         if (replace && Files.exists(path, LinkOption.NOFOLLOW_LINKS)
                 && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -156,6 +161,13 @@ public final class StoryProjectStore {
                 case PANEL -> new Storyboard.Panel(id, parentId, text);
                 case DIALOGUE -> new Storyboard.Dialogue(id, parentId, speakerId, text);
             };
+        }
+    }
+
+    public static final class ProjectPrivacyException extends IOException {
+        private ProjectPrivacyException(Kind kind) {
+            super("Project not saved. Review the " + kind.name().toLowerCase(Locale.ROOT)
+                    + " details and use made-up information before trying again.");
         }
     }
 

@@ -496,7 +496,7 @@ public final class RealtimeSession implements AutoCloseable {
             if (expected != null || status.state() != State.DISCONNECTED && status.state() != State.ERROR) {
                 return ProjectOpen.STALE;
             }
-            if (!ComicConversation.acceptsProject(project)) {
+            if (StoryProjectPrivacy.firstRejectedKind(project).isPresent()) {
                 return ProjectOpen.WITHHELD;
             }
             connectSelected(TranscriptionModel.OFF, project);
@@ -509,7 +509,7 @@ public final class RealtimeSession implements AutoCloseable {
         if (comic == null || comic.storyboardState() != expected) {
             return ProjectOpen.STALE;
         }
-        if (!ComicConversation.acceptsProject(project)) {
+        if (StoryProjectPrivacy.firstRejectedKind(project).isPresent()) {
             return ProjectOpen.WITHHELD;
         }
         history.clear();
