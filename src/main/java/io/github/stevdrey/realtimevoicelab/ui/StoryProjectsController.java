@@ -309,7 +309,9 @@ public final class StoryProjectsController {
                 pending = null;
                 closeAfterWrite = null;
                 feedback.setText(switch (task.getException()) {
-                    case StoryProjectStore.ProjectPrivacyException withheld -> withheld.getMessage();
+                    case StoryProjectStore.ProjectPrivacyException withheld -> view != null && !view.finished()
+                            ? withheld.getMessage() + " Close Projects and finish the guided outline before editing the storyboard."
+                            : withheld.getMessage();
                     case StoryProjectStore.ProjectPublicationException unavailable -> unavailable.getMessage();
                     case ComicPdfExporter.PdfExportException exportFailed -> exportFailed.getMessage();
                     default -> failure;
