@@ -3,12 +3,14 @@ package io.github.stevdrey.realtimevoicelab.ui;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import io.github.stevdrey.realtimevoicelab.audio.MicrophoneCapture;
@@ -22,6 +24,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Mode;
 import io.github.stevdrey.realtimevoicelab.realtime.SessionSettings.Model;
 import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition.WorkspaceCapability;
 import io.github.stevdrey.realtimevoicelab.realtime.ToyWorkspace;
+import io.github.stevdrey.realtimevoicelab.story.StoryProjectStore;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.ControlSize;
 import io.github.stevdrey.realtimevoicelab.ui.mutation.UiMutation.PanelVisibility;
@@ -64,6 +67,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.Window;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 
@@ -97,6 +101,8 @@ public final class WorkspaceController {
 
     private final RealtimeSession session;
     private final ThemeProfileStore themeProfiles;
+    private final StoryProjectStore storyProjects;
+    private final Function<Window, Path> pdfDestination;
     private final WorkspaceTheme theme;
     private final UiMutationHistory layoutHistory;
     private final Tooltip connectTooltip = new Tooltip();
@@ -206,6 +212,8 @@ public final class WorkspaceController {
     private EventInspectorController eventInspectorController;
     @FXML private Region eventInspector;
     @FXML private StoryboardController storyboardController;
+    @FXML private Button storyProjectsButton;
+    @FXML private StoryProjectsController storyProjectsController;
 
     @FXML private Label latencyValue;
     @FXML private Label elapsedValue;
@@ -224,9 +232,12 @@ public final class WorkspaceController {
     @FXML private Label toyCounter;
 
     WorkspaceController(RealtimeTransport transport, MicrophoneCapture microphone, SpeakerPlayback speaker,
-                        ThemeProfileStore themeProfiles, WorkspaceTheme theme) {
+                        ThemeProfileStore themeProfiles, WorkspaceTheme theme, StoryProjectStore storyProjects,
+                        Function<Window, Path> pdfDestination) {
         this.themeProfiles = themeProfiles;
         this.theme = theme;
+        this.storyProjects = storyProjects;
+        this.pdfDestination = pdfDestination;
         layoutHistory = new UiMutationHistory(this::renderLayout);
         session = new RealtimeSession(transport, this::scheduleRender, microphone, speaker,
                 this::scheduleInspectorRender, Platform::runLater, layoutHistory);
@@ -303,6 +314,11 @@ public final class WorkspaceController {
         installMicControls();
         themeProfilesController.attach(themeButton, root, sceneRoot, themeProfiles, theme, session,
                 this::stopListening);
+        storyProjectsController.attach(storyProjectsButton, root, storyProjects, session, pdfDestination, () -> {
+            composer.clear();
+            storyboardController.render(null);
+            renderSession();
+        });
         connectButton.setTooltip(connectTooltip);
         connectButton.setOnAction(event -> {
             switch (renderedState) {
@@ -658,6 +674,10 @@ public final class WorkspaceController {
         renderSession();
     }
 
+    boolean deferCloseWhileWritingStory(Runnable closeWindow) {
+        return storyProjectsController.deferCloseWhileWriting(closeWindow);
+    }
+
     void dispose() {
         if (disposed) {
             return;
@@ -667,6 +687,9 @@ public final class WorkspaceController {
         closeSettings();
         if (themeProfilesController != null) {
             themeProfilesController.dispose();
+        }
+        if (storyProjectsController != null) {
+            storyProjectsController.dispose();
         }
         session.close();
         if (composer != null) {
@@ -782,6 +805,7 @@ public final class WorkspaceController {
         var board = workspace.storyboard();
         eventInspector.setVisible(!comic || board == null);
         storyboardController.render(board);
+        storyProjectsController.render(comic && (disconnected || board != null), board);
         renderConversation(workspace.turns(), mode, vad, restricted, comic);
         renderMetrics(workspace);
         boolean toyAvailable = settings.values().workspaceCapability() == WorkspaceCapability.TOY_WORKSPACE;
@@ -997,10 +1021,11 @@ public final class WorkspaceController {
     private void renderConversation(List<RealtimeSession.TurnView> turns, Mode mode, boolean vad,
                                     boolean restricted, boolean comic) {
         conversationEmpty.setText(renderedState == RealtimeSession.State.READY
-                ? restricted ? "Type start to begin the interview."
+                ? comic ? "Use the storyboard to edit your open project."
+                    : restricted ? "Type start to begin the interview."
                     : mode == Mode.TEXT ? "Send a message."
                         : vad ? "Send a message or start listening." : "Send a message or hold the microphone to talk."
-                : comic ? "Select Start story to begin a local comic." : "Connect to start a conversation.");
+                : comic ? "Start a story or open a saved project." : "Connect to start a conversation.");
         conversationEmpty.setVisible(turns.isEmpty());
         if (turns.equals(renderedTurns)) {
             return;

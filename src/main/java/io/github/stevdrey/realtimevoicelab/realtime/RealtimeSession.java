@@ -483,6 +483,41 @@ public final class RealtimeSession implements AutoCloseable {
         return true;
     }
 
+    public enum ProjectOpen { OPENED, STALE, WITHHELD, FAILED }
+
+    /** Imports a saved project from the workspace, using the state seen when the operator selected Open. */
+    public synchronized ProjectOpen openStoryProject(Storyboard.State expected, Storyboard.Project project) {
+        Objects.requireNonNull(project);
+        if (disposed || settings.role() != RoleDefinition.COMIC_CREATOR_COACH) {
+            return ProjectOpen.STALE;
+        }
+        var attempt = active;
+        if (attempt == null) {
+            if (expected != null || status.state() != State.DISCONNECTED && status.state() != State.ERROR) {
+                return ProjectOpen.STALE;
+            }
+            if (StoryProjectPrivacy.firstRejectedKind(project).isPresent()) {
+                return ProjectOpen.WITHHELD;
+            }
+            connectSelected(TranscriptionModel.OFF, project);
+            return status.state() == State.READY ? ProjectOpen.OPENED : ProjectOpen.FAILED;
+        }
+        if (status.state() != State.READY || !canStartTurn(attempt) || !withinSessionTime(attempt)) {
+            return ProjectOpen.STALE;
+        }
+        var comic = attempt.role.comic();
+        if (comic == null || comic.storyboardState() != expected) {
+            return ProjectOpen.STALE;
+        }
+        if (StoryProjectPrivacy.firstRejectedKind(project).isPresent()) {
+            return ProjectOpen.WITHHELD;
+        }
+        history.clear();
+        comic.openProject(project);
+        statusChanged.run();
+        return ProjectOpen.OPENED;
+    }
+
     private void startComicReview(Attempt attempt, ComicPrivacy.Input input,
                                   Consumer<ComicPrivacy.Result> onReviewed) {
         var review = new ComicReview(scheduleTimeout.apply(COMIC_REVIEW_TIMEOUT.toNanos()));
@@ -972,6 +1007,10 @@ public final class RealtimeSession implements AutoCloseable {
     }
 
     public synchronized void connectSelected(TranscriptionModel transcriptionModel) {
+        connectSelected(transcriptionModel, null);
+    }
+
+    private void connectSelected(TranscriptionModel transcriptionModel, Storyboard.Project project) {
         if (disposed || active != null) {
             return;
         }
@@ -1011,7 +1050,11 @@ public final class RealtimeSession implements AutoCloseable {
         });
         if (local) {
             if (active == attempt) {
-                appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                if (project == null) {
+                    appendLocalTurn("", ComicConversation.START, TurnState.COMPLETED);
+                } else {
+                    attempt.role.comic().openProject(project);
+                }
                 publish(State.READY, null);
             }
             return;

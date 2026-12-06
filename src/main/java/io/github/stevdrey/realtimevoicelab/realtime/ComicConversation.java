@@ -18,6 +18,8 @@ final class ComicConversation {
     private static final String SCHOOL_LABEL = "school(?: is\\b| *:)";
     private static final String IDENTITY_LABEL = "my (?:" + NAME_LABEL + "|" + SCHOOL_LABEL + ")";
     private static final Pattern IDENTITY_DISCLOSURE = Pattern.compile("\\b" + IDENTITY_LABEL);
+    static final List<ComicPrivacy.Turn> FICTIONAL_CHARACTER = List.of(new ComicPrivacy.Turn("assistant",
+            "What is the fictional character's name?", ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME));
     private static final String PERSONAL_PRONOUN = "(?:i(?:'m|'ve|'ll|'d)?|me|my|mine|myself|self|"
             + "we(?:'re|'ve|'ll|'d)?|us|our|ours|ourself|ourselves|"
             + "you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|"
@@ -150,6 +152,9 @@ final class ComicConversation {
 
     Reply accept(String input) {
         var idea = input.strip();
+        if (finished()) {
+            return redirect(COMPLETE);
+        }
         if (band == null) {
             band = switch (idea) {
                 case "1" -> AgeBand.AGES_5_TO_8;
@@ -161,9 +166,6 @@ final class ComicConversation {
             }
             withheld = 0;
             return new Reply("Story level " + idea, question(), false);
-        }
-        if (finished()) {
-            return redirect(COMPLETE);
         }
         var cased = reviewableText(idea);
         if (cased == null || hasPrivateDetails(cased)) {
@@ -197,6 +199,15 @@ final class ComicConversation {
         return storyboard.state();
     }
 
+    void openProject(Storyboard.Project project) {
+        storyboard.restore(project);
+        step = Step.values().length;
+        context = List.of();
+        declared = null;
+        clarifying = false;
+        revisionOutcome = Storyboard.Outcome.APPLIED;
+    }
+
     Storyboard.Outcome revisionOutcome() {
         return revisionOutcome;
     }
@@ -226,10 +237,7 @@ final class ComicConversation {
         if (cased == null) {
             return null;
         }
-        List<ComicPrivacy.Turn> editorContext = storyboard.targetsCharacter(edit)
-                ? List.of(new ComicPrivacy.Turn("assistant", "What is the fictional character's name?",
-                        ComicPrivacy.Label.FICTION, ComicPrivacy.Kind.NAME))
-                : List.of();
+        var editorContext = storyboard.targetsCharacter(edit) ? FICTIONAL_CHARACTER : List.<ComicPrivacy.Turn>of();
         return new ComicPrivacy.Input(idea, editorContext, ComicPrivacy.Language.detect(cased),
                 containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased));
     }
@@ -278,7 +286,7 @@ final class ComicConversation {
         return reviewableText(text, Storyboard.MAX_TEXT_CHARS);
     }
 
-    private String reviewableText(String text, int maxChars) {
+    static String reviewableText(String text, int maxChars) {
         if (text.length() > maxChars) {
             return null;
         }
@@ -286,7 +294,7 @@ final class ComicConversation {
         return cased.isEmpty() || UNSAFE_REQUEST.matcher(cased.toLowerCase(Locale.ROOT)).find() ? null : cased;
     }
 
-    private boolean hasPrivateDetails(String cased) {
+    static boolean hasPrivateDetails(String cased) {
         return containsPrivateDetails(cased.toLowerCase(Locale.ROOT), cased)
                 || ComicPrivacyPatterns.containsSpokenContact(cased);
     }

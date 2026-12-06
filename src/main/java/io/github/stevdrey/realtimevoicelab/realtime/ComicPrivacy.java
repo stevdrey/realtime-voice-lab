@@ -1,9 +1,11 @@
 package io.github.stevdrey.realtimevoicelab.realtime;
 
 import static io.github.stevdrey.realtimevoicelab.realtime.ComicPrivacyPatterns.*;
+import static java.util.stream.Collectors.joining;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -133,9 +135,17 @@ final class ComicPrivacy {
             "eighty", "ninety");
     private static final Pattern PHONE_DIGIT = Pattern.compile(
             "(?U)(?:(?<repeat>double|doble)\\h+)?(?<value>\\d|\\p{L}+)");
-    private static final Pattern TRAILING_DISCLOSURE = Pattern.compile("(?:" + PERSONAL_MARKER.pattern()
+    private static final String DISCLOSURE_LEAD_IN = "(?:" + PERSONAL_MARKER.pattern()
             + "|" + ALIAS_OWNER.pattern() + "|" + SCHOOL_OWNER.pattern() + "|" + ROUTINE_OWNER.pattern()
-            + "|" + COLON_NAME_LABEL + "|" + FICTIONAL_CONTACT_LABEL.pattern() + ")\\s*:?\\s*$", PERSONAL_MARKER.flags());
+            + "|" + COLON_NAME_LABEL + "|" + FICTIONAL_CONTACT_LABEL.pattern() + ")\\s*:?\\s*";
+    private static final Pattern TRAILING_DISCLOSURE = Pattern.compile(DISCLOSURE_LEAD_IN + "$", PERSONAL_MARKER.flags());
+    private static final Pattern REDACTED_DISCLOSURE = Pattern.compile(DISCLOSURE_LEAD_IN
+            + Arrays.stream(Kind.values()).flatMap(kind -> Arrays.stream(Language.values()).map(kind::placeholder))
+                    .distinct().map(Pattern::quote).collect(joining("|", "(?:", ")"))
+            + "(?=$|[.!?,;:'\"»)]| +(?:and|or|but|y|o|pero)\\b)", PERSONAL_MARKER.flags());
+    private static final Pattern NARRATIVE_ENCOUNTER = Pattern.compile(
+            "(?iu)(?:^|[.!?;])\\s*(?:a|an|the|un|una|el|la) "
+            + "(?:[\\p{L}\\p{M}'-]+ ){1,5}(?:meets|greets|finds|follows|encuentra a|saluda a|sigue a) $");
     private static final Pattern DISCLOSURE_CONNECTORS = Pattern.compile(
             "(?iu)\\b(?:and|or|y|o)\\b|[\\s\\p{P}|=+&]+");
     private static final String SPEAKER_WORD = "[\\p{L}\\p{M}]+(?:[-'’][\\p{L}\\p{M}]+)*";
@@ -156,7 +166,16 @@ final class ComicPrivacy {
         this.judge = judge;
     }
 
+    static String withoutRedactedDisclosures(String text) {
+        // Match only a known redaction in place of a disclosure value. The surrounding story is still reviewed.
+        return REDACTED_DISCLOSURE.matcher(text).replaceAll("; ");
+    }
+
     Result review(Input input) throws Exception {
+        return review(input, null);
+    }
+
+    Result review(Input input, Storyboard.Kind projectItem) throws Exception {
         var normalized = normalize(input.text());
         var text = normalized.text();
         var scope = priorScope(input.history());
@@ -181,6 +200,10 @@ final class ComicPrivacy {
                 throw new InterruptedException();
             }
             var label = attribute(text, candidate, candidates, input.history(), scope);
+            if (label == null && projectItem != null && !input.legacyBlock()
+                    && isFictionalProjectName(text, candidate, projectItem)) {
+                label = Label.FICTION;
+            }
             if (label == null) {
                 var scores = judge.decide(new Input(text, input.history(), input.language(), input.legacyBlock(),
                                 input.locationPrompt()),
@@ -217,6 +240,18 @@ final class ComicPrivacy {
         var originalRanges = protectedDetails.stream().map(normalized::originalRange).toList();
         return new Result(remove(input.text(), originalRanges, input.language()), false, ReviewStatus.ACCEPTED,
                 null, input.language());
+    }
+
+    private boolean isFictionalProjectName(String text, Detail candidate, Storyboard.Kind kind) {
+        if (candidate.kind() != Kind.NAME || REAL_OWNER.matcher(text).find()) {
+            return false;
+        }
+        var prefix = text.substring(0, candidate.start());
+        return switch (kind) {
+            case CHARACTER -> false; // Character labels already have their own fictional prompt.
+            case SCENE -> stripPunctuation(prefix).isEmpty() && stripPunctuation(text.substring(candidate.end())).isEmpty();
+            case PANEL, DIALOGUE -> NARRATIVE_ENCOUNTER.matcher(prefix).find();
+        };
     }
 
     private List<Detail> candidates(String text, Scope scope) {
