@@ -254,6 +254,21 @@ final class SqliteMemoryStoreTest {
     }
 
     @Test
+    void refreshesTheSchemaIfAnotherConnectionInitializedTheDatabase() throws Exception {
+        var file = db();
+        try (var cached = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var sql = cached.createStatement()) {
+            try (var tables = sql.executeQuery("SELECT name FROM sqlite_schema")) {
+                assertFalse(tables.next());
+            }
+            open(file);
+            sql.execute("BEGIN IMMEDIATE");
+            MemorySchema.requireCompatible(sql);
+            sql.execute("COMMIT");
+        }
+    }
+
+    @Test
     void opensConcurrentlyAndSerializesSaveAgainstRevocation() throws Exception {
         var file = db();
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {

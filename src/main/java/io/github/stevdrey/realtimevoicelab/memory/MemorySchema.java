@@ -26,12 +26,6 @@ final class MemorySchema {
                 throw new SQLException("Invalid memory references");
             }
         }
-        // Compile projections so missing tables or columns fail before the store is handed to a caller.
-        sql.executeQuery("SELECT scope, grant_type, granted_at FROM memory_consent LIMIT 0").close();
-        sql.executeQuery("""
-                SELECT scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at
-                FROM memory_records LIMIT 0
-                """).close();
     }
 
     static void requireCompatible(Statement sql) throws SQLException {
@@ -39,6 +33,13 @@ final class MemorySchema {
                 || readInteger(sql, "PRAGMA user_version") != VERSION) {
             throw new SQLException("Unsupported memory database");
         }
+        // Execute a schema-dependent query before inspecting the foreign key. A connection may have cached
+        // the empty schema before another opener committed the migration.
+        sql.executeQuery("""
+                SELECT memory_records.scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at,
+                       grant_type, granted_at
+                FROM memory_records JOIN memory_consent USING (scope) LIMIT 0
+                """).close();
         // foreign_key_check validates rows against declared constraints, which may be missing after a restore.
         try (var keys = sql.executeQuery("PRAGMA main.foreign_key_list(memory_records)")) {
             if (!keys.next() || !"memory_consent".equals(keys.getString("table"))
