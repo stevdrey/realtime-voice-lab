@@ -3,6 +3,8 @@ module io.github.stevdrey.realtimevoicelab {
     requires javafx.fxml;
     requires java.net.http;
     requires java.desktop;
+    requires java.sql;
+    requires org.xerial.sqlitejdbc;
     requires com.fasterxml.jackson.core;
     requires com.fasterxml.jackson.databind;
     requires com.microsoft.onnxruntime;

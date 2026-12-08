@@ -340,6 +340,18 @@ For a manual walkthrough, use a made-up story at 1100 × 720 and 760 × 520. Add
 
 The build also runs `verifyModularComicProjects` with the application JAR and its runtime modules. It reopens a version 1 fixture and exports a readable PDF to catch module-access and dependency-resolution errors that classpath tests cannot detect.
 
+## RVL-027 local memory verification
+
+```sh
+./gradlew --offline test --tests 'io.github.stevdrey.realtimevoicelab.memory.*'
+./gradlew --offline verifyModularMemory
+./gradlew --offline clean build
+```
+
+The tests use synthetic text, temporary SQLite files and an adjustable clock. They cover session-local bounds and cleanup, initialization and reopen, provenance round trips, isolation across scope dimensions, default-off behavior, parental consent, scoped deletion, revocation during a concurrent save, expiry and corruption. Deletion tests check that a synthetic marker disappears from the current database file. The modular check loads SQLite JDBC and its native library from the same module path as the packaged app and reopens a saved record.
+
+These checks exercise local storage without a provider, credentials, audio devices or real transcripts. They do not exercise a desktop memory workflow, parental identity verification, backups or filesystem-level erasure.
+
 The focused checks use synthetic stories and fake transport and audio devices in headless JavaFX. They cover explicit save, reload in a new workspace, the open and delete confirmation paths, rejected file data, reference and sibling ordering, draft exclusion, cancelled PDF selection, and multipage output with printable margins and blank panels. Saving during the guided outline keeps the ideas recorded so far. Opening restores those ideas as an editable storyboard with fresh undo history and ends the guided flow for that story. **Start story** starts a new guide. The journey opens the exported PDF again after deleting the saved project.
 
 The close regression sends the window-manager close event with Save or Export pending. A successful write finishes before the window closes. A failed write leaves the window open with its error. A second close request exits without waiting and may interrupt the write. Direct JavaFX shutdown gives a pending write up to 10 seconds off the FX thread. The storage regression releases competing staged writes to the same new name and checks that exactly one complete project is published. New projects use hard links for atomic creation. A filesystem without that capability gets a save error and the staging file is removed.

@@ -7,3 +7,4 @@ Baseline decisions dated 2026-11-23. Accepted as planning constraints; implement
 - [ADR-004 — Explicit safe local tools](ADR-004-Tools.md)
 - [ADR-005 — Privacy and bounded spend](ADR-005-Safety.md)
 - [ADR-006 — Defer Live and library extraction](ADR-006-Provider-Evolution.md)
+- [ADR-007 — Embedded SQLite for local memory](ADR-007-Embedded-Memory.md)
