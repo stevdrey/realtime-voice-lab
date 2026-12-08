@@ -125,18 +125,25 @@ final class SqliteMemoryStoreTest {
     }
 
     @Test
-    void hidesAtTheExpirationBoundaryAndPhysicallyPurgesExpiredRows() throws Exception {
+    void purgesAtTheExpirationBoundaryAndDoesNotResurfaceAfterClockRollback() throws Exception {
         var file = db();
         var store = open(file);
+        var otherScope = new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT);
         store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(otherScope, Consent.ADULT_OPT_IN);
         var shortLived = store.save(scope, new Episode(MARKER), SOURCE, Duration.ofMillis(1));
+        store.save(otherScope, new Episode("Fictional detail from another scope"), SOURCE, Duration.ofMillis(1));
         assertEquals(List.of(shortLived), store.list(scope, Kind.EPISODIC, 1));
         clock.advance(Duration.ofMillis(1));
         assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
-        assertEquals(1, store.purgeExpired());
-        assertEquals(0, store.purgeExpired());
+        clock.advance(Duration.ofMillis(-1));
+        assertTrue(open(file).list(scope, Kind.EPISODIC, 1).isEmpty());
         assertFalse(hasMarker(file));
         assertFalse(store.delete(scope, shortLived.id()));
+
+        clock.advance(Duration.ofMillis(1));
+        assertEquals(1, store.purgeExpired());
+        assertEquals(0, store.purgeExpired());
     }
 
     @Test
@@ -187,6 +194,49 @@ final class SqliteMemoryStoreTest {
         execute(file, "DROP TABLE memory_consent");
         assertThrows(IOException.class, () -> open(file));
         assertEquals(0, integer(file, "SELECT count(*) FROM sqlite_schema WHERE name = 'memory_consent'"));
+    }
+
+    @Test
+    void rejectsARestoredSchemaWithoutTheConsentCascade() throws Exception {
+        var file = db();
+        var store = open(file);
+        var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
+                scope.projectId(), Audience.CHILD);
+        store.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        store.save(child, new Episode(MARKER), SOURCE, TTL);
+        execute(file, "CREATE TABLE restored_memory_records AS SELECT * FROM memory_records");
+        execute(file, "DROP TABLE memory_records");
+        execute(file, "ALTER TABLE restored_memory_records RENAME TO memory_records");
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> open(file)),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(child)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(child, Consent.PARENTAL_OPT_IN)),
+                () -> assertThrows(IOException.class, () -> store.list(child, Kind.EPISODIC, 1)),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_records")));
+    }
+
+    @Test
+    void rejectsAnUpgradeWhileAnExistingStoreIsOpen() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var record = store.save(scope, new Episode(MARKER), SOURCE, TTL);
+        int futureVersion = MemorySchema.VERSION + 1;
+        execute(file, "PRAGMA user_version = " + futureVersion);
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> store.hasConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.list(scope, Kind.EPISODIC, 1)),
+                () -> assertThrows(IOException.class, () -> store.save(scope, new Episode("New text"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class, () -> store.delete(scope, record.id())),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(scope, Consent.ADULT_OPT_IN)),
+                () -> assertThrows(IOException.class, store::purgeExpired),
+                () -> assertEquals(futureVersion, integer(file, "PRAGMA user_version")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_records")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent")));
     }
 
     @Test

@@ -348,7 +348,7 @@ The build also runs `verifyModularComicProjects` with the application JAR and it
 ./gradlew --offline clean build
 ```
 
-The tests use synthetic text, temporary SQLite files and an adjustable clock. They cover session-local bounds and cleanup, initialization and reopen, provenance round trips, isolation across scope dimensions, default-off behavior, parental consent, scoped deletion, revocation during a concurrent save, expiry and corruption. Deletion tests check that a synthetic marker disappears from the current database file. The modular check loads SQLite JDBC and its native library from the same module path as the packaged app and reopens a saved record.
+The tests use synthetic text, temporary SQLite files and an adjustable clock. They cover session-local bounds and cleanup, initialization and reopen, provenance round trips, isolation across scope dimensions, default-off behavior, parental consent, scoped deletion, revocation during a concurrent save, expiry and corruption. Regression tests cover clock rollback after an observed expiry, rejection of a restored schema missing the consent cascade, and rejection of a future schema version by an existing store. Deletion tests check that a synthetic marker disappears from the current database file. The modular check loads SQLite JDBC and its native library from the same module path as the packaged app and reopens a saved record.
 
 These checks exercise local storage without a provider, credentials, audio devices or real transcripts. They do not exercise a desktop memory workflow, parental identity verification, backups or filesystem-level erasure.
 

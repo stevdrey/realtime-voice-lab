@@ -42,16 +42,7 @@ public final class SqliteMemoryStore implements MemoryStore {
         prepareFile(path);
         // The file already exists. mode=rw prevents later calls from recreating a removed database.
         url = "jdbc:sqlite:" + path.toUri().toASCIIString() + "?mode=rw";
-        withConnection(connection -> {
-            try (var sql = connection.createStatement()) {
-                // Acquire the write reservation before reading the version so concurrent opens see committed schema.
-                sql.execute("BEGIN IMMEDIATE");
-                MemorySchema.migrate(sql);
-                update(connection, PURGE_EXPIRED, clock.millis());
-                sql.execute("COMMIT");
-            }
-            return null;
-        });
+        inTransaction(Transaction.INITIALIZE, connection -> update(connection, PURGE_EXPIRED, clock.millis()));
     }
 
     @Override
@@ -59,7 +50,7 @@ public final class SqliteMemoryStore implements MemoryStore {
         if (consent != Consent.requiredFor(scope)) {
             throw new IllegalArgumentException("Invalid consent for memory scope");
         }
-        withConnection(connection -> update(connection, """
+        inTransaction(Transaction.WRITE, connection -> update(connection, """
                 INSERT INTO memory_consent(scope, grant_type, granted_at) VALUES (?, ?, ?)
                 ON CONFLICT(scope) DO NOTHING
                 """, scope.storageKey(), consent.name(), clock.millis()));
@@ -67,7 +58,7 @@ public final class SqliteMemoryStore implements MemoryStore {
 
     @Override
     public boolean hasConsent(MemoryScope scope) throws IOException {
-        return withConnection(connection -> {
+        return inTransaction(Transaction.READ, connection -> {
             try (var query = connection.prepareStatement("""
                     SELECT 1 FROM memory_consent WHERE scope = ? AND grant_type = ?
                     """)) {
@@ -82,14 +73,14 @@ public final class SqliteMemoryStore implements MemoryStore {
 
     @Override
     public void revokeConsent(MemoryScope scope) throws IOException {
-        withConnection(connection -> update(connection, "DELETE FROM memory_consent WHERE scope = ?",
+        inTransaction(Transaction.WRITE, connection -> update(connection, "DELETE FROM memory_consent WHERE scope = ?",
                 scope.storageKey()));
     }
 
     @Override
     public MemoryRecord save(MemoryScope scope, Content content, Provenance provenance, Duration ttl) throws IOException {
         requireNonNull(ttl);
-        return withConnection(connection -> {
+        return inTransaction(Transaction.WRITE, connection -> {
             long created = clock.millis();
             long expiry;
             try {
@@ -121,17 +112,21 @@ public final class SqliteMemoryStore implements MemoryStore {
         if (limit < 1 || limit > MAX_LIST_SIZE) {
             throw new IllegalArgumentException("Invalid memory list limit");
         }
-        return withConnection(connection -> {
+        return inTransaction(Transaction.WRITE, connection -> {
+            String scopeKey = scope.storageKey();
+            long now = clock.millis();
+            // Commit observed expirations with the lookup so a wall-clock rollback cannot reveal them again.
+            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", scopeKey, now);
             try (var query = connection.prepareStatement("""
                     SELECT id, kind, profile_key, text, origin, source_id, created_at, expires_at
                     FROM memory_records JOIN memory_consent USING (scope)
                     WHERE scope = ? AND grant_type = ? AND kind = ? AND expires_at > ?
                     ORDER BY created_at DESC, id LIMIT ?
                     """)) {
-                query.setString(1, scope.storageKey());
+                query.setString(1, scopeKey);
                 query.setString(2, Consent.requiredFor(scope).name());
                 query.setString(3, kind.name());
-                query.setLong(4, clock.millis());
+                query.setLong(4, now);
                 query.setInt(5, limit);
                 var records = new ArrayList<MemoryRecord>();
                 try (var rows = query.executeQuery()) {
@@ -146,14 +141,14 @@ public final class SqliteMemoryStore implements MemoryStore {
 
     @Override
     public boolean delete(MemoryScope scope, UUID id) throws IOException {
-        return withConnection(connection -> update(connection, """
+        return inTransaction(Transaction.WRITE, connection -> update(connection, """
                 DELETE FROM memory_records WHERE scope = ? AND id = ?
                 """, scope.storageKey(), id.toString())) == 1;
     }
 
     @Override
     public int purgeExpired() throws IOException {
-        return withConnection(connection -> update(connection, PURGE_EXPIRED, clock.millis()));
+        return inTransaction(Transaction.WRITE, connection -> update(connection, PURGE_EXPIRED, clock.millis()));
     }
 
     private MemoryRecord readRecord(ResultSet rows) throws SQLException {
@@ -206,7 +201,7 @@ public final class SqliteMemoryStore implements MemoryStore {
         }
     }
 
-    private <T> T withConnection(SqlOperation<T> operation) throws IOException {
+    private <T> T inTransaction(Transaction transaction, SqlOperation<T> operation) throws IOException {
         try (var connection = DriverManager.getConnection(url);
                 var sql = connection.createStatement()) {
             sql.execute("PRAGMA busy_timeout = 2500");
@@ -219,12 +214,23 @@ public final class SqliteMemoryStore implements MemoryStore {
                     throw new SQLException("Unsupported memory journal mode");
                 }
             }
-            return operation.run(connection);
+            // Keep the schema check and the operation in one snapshot. Reserve the write before checking metadata.
+            sql.execute(transaction == Transaction.READ ? "BEGIN" : "BEGIN IMMEDIATE");
+            if (transaction == Transaction.INITIALIZE) {
+                MemorySchema.migrate(sql);
+            } else {
+                MemorySchema.requireCompatible(sql);
+            }
+            T result = operation.run(connection);
+            sql.execute("COMMIT");
+            return result;
         } catch (SQLException failure) {
             // JDBC messages can include file names or database contents.
             throw new IOException(UNAVAILABLE + " (SQLite code " + failure.getErrorCode() + ")");
         }
     }
+
+    private enum Transaction { INITIALIZE, READ, WRITE }
 
     @FunctionalInterface
     private interface SqlOperation<T> {

@@ -11,13 +11,11 @@ final class MemorySchema {
     private MemorySchema() {}
 
     static void migrate(Statement sql) throws SQLException {
-        int applicationId = readInteger(sql, "PRAGMA application_id");
-        int version = readInteger(sql, "PRAGMA user_version");
-        if (applicationId == 0 && version == 0 && isEmpty(sql)) {
+        if (readInteger(sql, "PRAGMA application_id") == 0
+                && readInteger(sql, "PRAGMA user_version") == 0 && isEmpty(sql)) {
             createVersionOne(sql);
-        } else if (applicationId != APPLICATION_ID || version != VERSION) {
-            throw new SQLException("Unsupported memory database");
         }
+        requireCompatible(sql);
         try (var check = sql.executeQuery("PRAGMA quick_check(1)")) {
             if (!check.next() || !"ok".equals(check.getString(1))) {
                 throw new SQLException("Invalid memory database");
@@ -34,6 +32,21 @@ final class MemorySchema {
                 SELECT scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at
                 FROM memory_records LIMIT 0
                 """).close();
+    }
+
+    static void requireCompatible(Statement sql) throws SQLException {
+        if (readInteger(sql, "PRAGMA application_id") != APPLICATION_ID
+                || readInteger(sql, "PRAGMA user_version") != VERSION) {
+            throw new SQLException("Unsupported memory database");
+        }
+        // foreign_key_check validates rows against declared constraints, which may be missing after a restore.
+        try (var keys = sql.executeQuery("PRAGMA main.foreign_key_list(memory_records)")) {
+            if (!keys.next() || !"memory_consent".equals(keys.getString("table"))
+                    || !"scope".equals(keys.getString("from")) || !"scope".equals(keys.getString("to"))
+                    || !"CASCADE".equals(keys.getString("on_delete")) || keys.next()) {
+                throw new SQLException("Missing or invalid memory consent cascade");
+            }
+        }
     }
 
     private static boolean isEmpty(Statement sql) throws SQLException {

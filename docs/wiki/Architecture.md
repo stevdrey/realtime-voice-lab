@@ -36,7 +36,7 @@ Realtime session context stays in memory. It includes model configuration, the a
 
 Durable operations use one exact partition made from a local profile ID, role, optional project ID and audience. A scope without a project has its own partition. Every scope starts with durable memory off. A trusted caller can record an explicit adult or parental grant. Comic Creator always uses child scopes. Save checks the grant in the same SQL statement that inserts the record. Listing filters by scope, matching grant, kind and expiration before it applies the limit. Deleting a record requires its exact scope and ID. Revocation deletes that scope's grant and all its records in one statement and leaves other scopes available.
 
-`SqliteMemoryStore` initializes and checks a dedicated database when opened. It purges expired rows at open and provides an explicit maintenance method for later purges. Reads exclude expired rows even between purges. Each operation closes its JDBC connection. The current desktop session, provider, project and tool paths have no caller that initializes or writes this database.
+`SqliteMemoryStore` initializes and checks a dedicated database when opened. Each operation verifies the application ID, schema version and cascading consent foreign key in its own transaction. Opening the store and explicit maintenance purge expired rows across scopes. Listing purges expired rows in the requested scope in the same transaction as the lookup. A later clock rollback cannot restore purged rows. Each operation closes its JDBC connection. The current desktop session, provider, project and tool paths have no caller that initializes or writes this database.
 
 ## Declarative workspace mutations
 
