@@ -6,14 +6,20 @@ import java.sql.Statement;
 /** Schema ownership checks and forward migrations for the dedicated SQLite file. */
 final class MemorySchema {
     static final int APPLICATION_ID = 0x52564C4D; // RVLM
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     private MemorySchema() {}
 
     static void migrate(Statement sql) throws SQLException {
-        if (readInteger(sql, "PRAGMA application_id") == 0
-                && readInteger(sql, "PRAGMA user_version") == 0 && isEmpty(sql)) {
-            createVersionOne(sql);
+        int applicationId = readInteger(sql, "PRAGMA application_id");
+        int version = readInteger(sql, "PRAGMA user_version");
+        if (applicationId == 0 && version == 0 && isEmpty(sql)) {
+            createConsentTable(sql);
+            createRecordsTable(sql);
+            finishVersionTwo(sql);
+        } else if (applicationId == APPLICATION_ID && version == 1) {
+            migrateVersionOne(sql);
+            finishVersionTwo(sql);
         }
         requireCompatible(sql);
         try (var check = sql.executeQuery("PRAGMA quick_check(1)")) {
@@ -36,10 +42,14 @@ final class MemorySchema {
         // Execute a schema-dependent query before inspecting the foreign key. A connection may have cached
         // the empty schema before another opener committed the migration.
         sql.executeQuery("""
-                SELECT memory_records.scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at,
-                       grant_type, granted_at
+                SELECT save_order, memory_records.scope, id, kind, profile_key, text, origin, source_id,
+                       created_at, expires_at, grant_type, granted_at
                 FROM memory_records JOIN memory_consent USING (scope) LIMIT 0
                 """).close();
+        requireConsentCascade(sql);
+    }
+
+    private static void requireConsentCascade(Statement sql) throws SQLException {
         // foreign_key_check validates rows against declared constraints, which may be missing after a restore.
         try (var keys = sql.executeQuery("PRAGMA main.foreign_key_list(memory_records)")) {
             if (!keys.next() || !"memory_consent".equals(keys.getString("table"))
@@ -65,7 +75,21 @@ final class MemorySchema {
         }
     }
 
-    private static void createVersionOne(Statement sql) throws SQLException {
+    private static void migrateVersionOne(Statement sql) throws SQLException {
+        sql.executeQuery("SELECT rowid FROM memory_records LIMIT 0").close();
+        requireConsentCascade(sql);
+        sql.executeUpdate("ALTER TABLE memory_records RENAME TO memory_records_v1");
+        createRecordsTable(sql);
+        sql.executeUpdate("""
+                INSERT INTO memory_records
+                    (save_order, scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at)
+                SELECT rowid, scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at
+                FROM memory_records_v1
+                """);
+        sql.executeUpdate("DROP TABLE memory_records_v1");
+    }
+
+    private static void createConsentTable(Statement sql) throws SQLException {
         sql.executeUpdate("""
                 CREATE TABLE memory_consent (
                     scope TEXT PRIMARY KEY,
@@ -73,8 +97,12 @@ final class MemorySchema {
                     granted_at INTEGER NOT NULL
                 ) STRICT
                 """);
+    }
+
+    private static void createRecordsTable(Statement sql) throws SQLException {
         sql.executeUpdate("""
                 CREATE TABLE memory_records (
+                    save_order INTEGER PRIMARY KEY,
                     scope TEXT NOT NULL REFERENCES memory_consent(scope) ON DELETE CASCADE,
                     id TEXT NOT NULL,
                     kind TEXT NOT NULL CHECK (kind IN ('EPISODIC', 'SEMANTIC', 'PROFILE')),
@@ -84,12 +112,15 @@ final class MemorySchema {
                     source_id TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
                     expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
-                    PRIMARY KEY (scope, id),
+                    UNIQUE (scope, id),
                     CHECK ((kind = 'PROFILE') = (profile_key IS NOT NULL))
                 ) STRICT
                 """);
+    }
+
+    private static void finishVersionTwo(Statement sql) throws SQLException {
         sql.executeUpdate("""
-                CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, created_at DESC, id)
+                CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, created_at DESC, save_order DESC)
                 """);
         sql.executeUpdate("CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
         sql.execute("PRAGMA application_id = " + APPLICATION_ID);

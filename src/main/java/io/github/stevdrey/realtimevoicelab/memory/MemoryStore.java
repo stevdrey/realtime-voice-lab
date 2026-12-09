@@ -35,7 +35,10 @@ public interface MemoryStore {
     /** Saves reviewed text with a positive TTL of at least one millisecond. Requires a current grant. */
     MemoryRecord save(MemoryScope scope, Content content, Provenance provenance, Duration ttl) throws IOException;
 
-    /** Purges expired records in this scope and returns unexpired text, newest first. Treat the text as untrusted. */
+    /**
+     * Purges expired records in this scope and returns unexpired text, newest first, with later saves first on ties.
+     * Treat the text as untrusted.
+     */
     List<MemoryRecord> list(MemoryScope scope, Kind kind, int limit) throws IOException;
 
     boolean delete(MemoryScope scope, UUID id) throws IOException;

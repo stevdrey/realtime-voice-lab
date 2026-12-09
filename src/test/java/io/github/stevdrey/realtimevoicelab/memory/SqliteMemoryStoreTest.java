@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 final class SqliteMemoryStoreTest {
     private static final Duration TTL = Duration.ofMinutes(10);
@@ -45,7 +46,7 @@ final class SqliteMemoryStoreTest {
     @Test
     void migratesAnEmptyFileAndReopensAllDurableKindsWithProvenance() throws Exception {
         var file = directory.resolve("local memory #1.sqlite");
-        Files.createFile(file);
+        createPrivateFixture(file);
         var store = open(file);
         assertEquals(MemorySchema.APPLICATION_ID, integer(file, "PRAGMA application_id"));
         assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
@@ -90,6 +91,80 @@ final class SqliteMemoryStoreTest {
             assertFalse(store.delete(scope, saved.id()));
         }
         assertEquals(List.of(original), store.list(scope, Kind.EPISODIC, 1));
+    }
+
+    @Test
+    void listsTheLatestSaveFirstWhenTimestampsTie() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var earlier = store.save(scope, new Episode("Earlier lantern"), SOURCE, TTL);
+        var latest = store.save(scope, new Episode("Latest lantern"), SOURCE, TTL);
+        assertEquals(earlier.createdAt(), latest.createdAt());
+        // Make UUID order conflict with save order, regardless of the generated values.
+        execute(file, "UPDATE memory_records SET id = '00000000-0000-0000-0000-000000000000' WHERE id = '"
+                + earlier.id() + "'");
+        execute(file, "UPDATE memory_records SET id = 'ffffffff-ffff-ffff-ffff-ffffffffffff' WHERE id = '"
+                + latest.id() + "'");
+        execute(file, "VACUUM");
+
+        var reopened = open(file);
+        assertEquals("Latest lantern", reopened.list(scope, Kind.EPISODIC, 1).getFirst().content().text());
+        assertEquals(List.of("Latest lantern", "Earlier lantern"), reopened.list(scope, Kind.EPISODIC, 2).stream()
+                .map(record -> record.content().text()).toList());
+    }
+
+    @Test
+    void migratesVersionOneRowsAndContinuesTheirSaveOrder() throws Exception {
+        var file = db();
+        createPrivateFixture(file);
+        execute(file, """
+                CREATE TABLE memory_consent (
+                    scope TEXT PRIMARY KEY, grant_type TEXT NOT NULL, granted_at INTEGER NOT NULL
+                ) STRICT
+                """, """
+                CREATE TABLE memory_records (
+                    scope TEXT NOT NULL REFERENCES memory_consent(scope) ON DELETE CASCADE,
+                    id TEXT NOT NULL, kind TEXT NOT NULL, profile_key TEXT, text TEXT NOT NULL,
+                    origin TEXT NOT NULL, source_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (scope, id)
+                ) STRICT
+                """, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, created_at DESC, id)",
+                "CREATE INDEX memory_by_expiry ON memory_records(expires_at)",
+                "PRAGMA application_id = " + MemorySchema.APPLICATION_ID, "PRAGMA user_version = 1");
+
+        var earlier = new MemoryRecord(new UUID(0, 0), new Episode("Legacy first"), SOURCE,
+                clock.instant(), clock.instant().plus(TTL));
+        var latest = new MemoryRecord(new UUID(-1, -1), new Episode("Legacy latest"), SOURCE,
+                clock.instant(), clock.instant().plus(TTL));
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var grant = connection.prepareStatement("INSERT INTO memory_consent VALUES (?, 'ADULT_OPT_IN', ?)");
+                var record = connection.prepareStatement("""
+                        INSERT INTO memory_records VALUES (?, ?, 'EPISODIC', NULL, ?, ?, ?, ?, ?)
+                        """)) {
+            grant.setString(1, scope.storageKey());
+            grant.setLong(2, clock.millis());
+            grant.executeUpdate();
+            for (var legacy : List.of(earlier, latest)) {
+                record.setString(1, scope.storageKey());
+                record.setString(2, legacy.id().toString());
+                record.setString(3, legacy.content().text());
+                record.setString(4, legacy.provenance().origin().name());
+                record.setString(5, legacy.provenance().sourceId().toString());
+                record.setLong(6, legacy.createdAt().toEpochMilli());
+                record.setLong(7, legacy.expiresAt().toEpochMilli());
+                record.executeUpdate();
+            }
+        }
+
+        var migrated = open(file);
+        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
+        assertTrue(migrated.hasConsent(scope));
+        assertEquals(List.of(latest, earlier), migrated.list(scope, Kind.EPISODIC, 3));
+        var appended = migrated.save(scope, new Episode("Saved after migration"), SOURCE, TTL);
+        assertEquals(List.of(appended, latest, earlier), open(file).list(scope, Kind.EPISODIC, 3));
+        migrated.revokeConsent(scope);
+        assertEquals(0, integer(file, "SELECT count(*) FROM memory_records"));
     }
 
     @Test
@@ -168,6 +243,7 @@ final class SqliteMemoryStoreTest {
     @Test
     void rejectsCorruptOrUnownedFilesWithoutReplacingThem() throws Exception {
         var file = db();
+        createPrivateFixture(file);
         var bytes = "Invalid SQLite file with a synthetic marker".repeat(32).getBytes(StandardCharsets.UTF_8);
         Files.write(file, bytes);
         var failure = assertThrows(IOException.class, () -> open(file));
@@ -176,6 +252,7 @@ final class SqliteMemoryStoreTest {
         assertNull(failure.getCause());
 
         var unrelated = directory.resolve("other.sqlite");
+        createPrivateFixture(unrelated);
         execute(unrelated, "CREATE TABLE other (value TEXT)");
         assertThrows(IOException.class, () -> open(unrelated));
         assertEquals(0, integer(unrelated, "PRAGMA user_version"));
@@ -256,6 +333,7 @@ final class SqliteMemoryStoreTest {
     @Test
     void refreshesTheSchemaIfAnotherConnectionInitializedTheDatabase() throws Exception {
         var file = db();
+        createPrivateFixture(file);
         try (var cached = DriverManager.getConnection("jdbc:sqlite:" + file);
                 var sql = cached.createStatement()) {
             try (var tables = sql.executeQuery("SELECT name FROM sqlite_schema")) {
@@ -320,6 +398,31 @@ final class SqliteMemoryStoreTest {
     }
 
     @Test
+    void rejectsAReadablePreExistingPosixFileBeforeInitializingIt() throws Exception {
+        var file = db();
+        assumeTrue(file.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        var sharedPermissions = PosixFilePermissions.fromString("rw-r--r--");
+        Files.createFile(file);
+        Files.setPosixFilePermissions(file, sharedPermissions);
+
+        assertThrows(IOException.class, () -> open(file));
+        assertEquals(0L, Files.size(file));
+        assertEquals(sharedPermissions, Files.getPosixFilePermissions(file));
+    }
+
+    @Test
+    void rejectsOperationsIfPosixPermissionsBecomeShared() throws Exception {
+        var file = db();
+        assumeTrue(file.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r-----"));
+
+        assertThrows(IOException.class, () -> store.save(scope, new Episode(MARKER), SOURCE, TTL));
+        assertEquals(0, integer(file, "SELECT count(*) FROM memory_records"));
+    }
+
+    @Test
     void validatesContentTtlAndQueryBounds() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> new Episode(" "));
         assertThrows(IllegalArgumentException.class, () -> new Episode("a".repeat(4097)));
@@ -348,10 +451,20 @@ final class SqliteMemoryStoreTest {
         return new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains(MARKER);
     }
 
-    private void execute(Path file, String sql) throws Exception {
+    private void createPrivateFixture(Path file) throws IOException {
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } else {
+            Files.createFile(file);
+        }
+    }
+
+    private void execute(Path file, String... statements) throws Exception {
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
                 var statement = connection.createStatement()) {
-            statement.execute(sql);
+            for (String sql : statements) {
+                statement.execute(sql);
+            }
         }
     }
 

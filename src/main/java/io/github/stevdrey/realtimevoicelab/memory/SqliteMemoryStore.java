@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -14,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Content;
@@ -31,15 +34,19 @@ import static java.util.Objects.requireNonNull;
 public final class SqliteMemoryStore implements MemoryStore {
     private static final String PURGE_EXPIRED = "DELETE FROM memory_records WHERE expires_at <= ?";
     private static final String UNAVAILABLE = "Local memory database is unavailable or invalid";
+    private static final Set<PosixFilePermission> OWNER_ONLY = Set.copyOf(PosixFilePermissions.fromString("rw-------"));
 
+    private final Path path;
+    private final boolean posix;
     private final String url;
     private final Clock clock;
 
     /** The caller supplies a database file inside an existing, trusted local directory. */
     public SqliteMemoryStore(Path file, Clock clock) throws IOException {
         this.clock = requireNonNull(clock);
-        var path = file.toAbsolutePath().normalize();
-        prepareFile(path);
+        path = file.toAbsolutePath().normalize();
+        posix = path.getFileSystem().supportedFileAttributeViews().contains("posix");
+        createFileIfMissing();
         // The file already exists. mode=rw prevents later calls from recreating a removed database.
         url = "jdbc:sqlite:" + path.toUri().toASCIIString() + "?mode=rw";
         inTransaction(Transaction.INITIALIZE, connection -> update(connection, PURGE_EXPIRED, clock.millis()));
@@ -121,7 +128,7 @@ public final class SqliteMemoryStore implements MemoryStore {
                     SELECT id, kind, profile_key, text, origin, source_id, created_at, expires_at
                     FROM memory_records JOIN memory_consent USING (scope)
                     WHERE scope = ? AND grant_type = ? AND kind = ? AND expires_at > ?
-                    ORDER BY created_at DESC, id LIMIT ?
+                    ORDER BY created_at DESC, save_order DESC LIMIT ?
                     """)) {
                 query.setString(1, scopeKey);
                 query.setString(2, Consent.requiredFor(scope).name());
@@ -185,23 +192,44 @@ public final class SqliteMemoryStore implements MemoryStore {
         }
     }
 
-    private void prepareFile(Path path) throws IOException {
+    private void createFileIfMissing() throws IOException {
         try {
-            if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-                Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            if (posix) {
+                Files.createFile(path, PosixFilePermissions.asFileAttribute(OWNER_ONLY));
             } else {
                 Files.createFile(path);
             }
         } catch (FileAlreadyExistsException existing) {
-            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) {
-                throw new IOException(UNAVAILABLE);
-            }
+            // Validate the file before opening each JDBC connection.
         } catch (IOException invalid) {
             throw new IOException(UNAVAILABLE);
         }
     }
 
+    private void requirePrivateFile() throws IOException {
+        if (!posix) {
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) {
+                throw new IOException(UNAVAILABLE);
+            }
+            return;
+        }
+
+        PosixFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(path, PosixFileAttributes.class, NOFOLLOW_LINKS);
+        } catch (IOException invalid) {
+            throw new IOException(UNAVAILABLE);
+        }
+        if (!attributes.isRegularFile()) {
+            throw new IOException(UNAVAILABLE);
+        }
+        if (!OWNER_ONLY.containsAll(attributes.permissions())) {
+            throw new IOException("Local memory database requires owner-only read/write permissions");
+        }
+    }
+
     private <T> T inTransaction(Transaction transaction, SqlOperation<T> operation) throws IOException {
+        requirePrivateFile();
         try (var connection = DriverManager.getConnection(url);
                 var sql = connection.createStatement()) {
             sql.execute("PRAGMA busy_timeout = 2500");
