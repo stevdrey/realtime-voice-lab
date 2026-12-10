@@ -1,5 +1,6 @@
 package io.github.stevdrey.realtimevoicelab.memory;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,8 +35,15 @@ public final class ModularMemoryCheck {
                 throw new AssertionError("The application module must reopen and read a saved memory");
             }
         } finally {
-            Files.deleteIfExists(file);
-            Files.delete(directory);
+            // Best-effort cleanup must not replace the original failure.
+            try (var leftovers = Files.list(directory)) {
+                for (var leftover : leftovers.toList()) {
+                    Files.deleteIfExists(leftover);
+                }
+                Files.deleteIfExists(directory);
+            } catch (IOException cleanup) {
+                System.err.println("Could not remove the temporary memory check directory");
+            }
         }
     }
 }

@@ -3,10 +3,10 @@ package io.github.stevdrey.realtimevoicelab.memory;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-/** Schema ownership checks and forward migrations for the dedicated SQLite file. */
+/** Schema initialization and ownership checks for the dedicated SQLite file. */
 final class MemorySchema {
     static final int APPLICATION_ID = 0x52564C4D; // RVLM
-    static final int VERSION = 2;
+    static final int VERSION = 1;
 
     private MemorySchema() {}
 
@@ -16,10 +16,7 @@ final class MemorySchema {
         if (applicationId == 0 && version == 0 && isEmpty(sql)) {
             createConsentTable(sql);
             createRecordsTable(sql);
-            finishVersionTwo(sql);
-        } else if (applicationId == APPLICATION_ID && version == 1) {
-            migrateVersionOne(sql);
-            finishVersionTwo(sql);
+            finishSchema(sql);
         }
         requireCompatible(sql);
         try (var check = sql.executeQuery("PRAGMA quick_check(1)")) {
@@ -75,20 +72,6 @@ final class MemorySchema {
         }
     }
 
-    private static void migrateVersionOne(Statement sql) throws SQLException {
-        sql.executeQuery("SELECT rowid FROM memory_records LIMIT 0").close();
-        requireConsentCascade(sql);
-        sql.executeUpdate("ALTER TABLE memory_records RENAME TO memory_records_v1");
-        createRecordsTable(sql);
-        sql.executeUpdate("""
-                INSERT INTO memory_records
-                    (save_order, scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at)
-                SELECT rowid, scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at
-                FROM memory_records_v1
-                """);
-        sql.executeUpdate("DROP TABLE memory_records_v1");
-    }
-
     private static void createConsentTable(Statement sql) throws SQLException {
         sql.executeUpdate("""
                 CREATE TABLE memory_consent (
@@ -113,14 +96,15 @@ final class MemorySchema {
                     created_at INTEGER NOT NULL,
                     expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
                     UNIQUE (scope, id),
+                    UNIQUE (scope, profile_key),
                     CHECK ((kind = 'PROFILE') = (profile_key IS NOT NULL))
                 ) STRICT
                 """);
     }
 
-    private static void finishVersionTwo(Statement sql) throws SQLException {
+    private static void finishSchema(Statement sql) throws SQLException {
         sql.executeUpdate("""
-                CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, created_at DESC, save_order DESC)
+                CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)
                 """);
         sql.executeUpdate("CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
         sql.execute("PRAGMA application_id = " + APPLICATION_ID);

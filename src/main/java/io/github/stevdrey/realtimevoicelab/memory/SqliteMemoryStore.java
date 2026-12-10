@@ -86,18 +86,31 @@ public final class SqliteMemoryStore implements MemoryStore {
 
     @Override
     public MemoryRecord save(MemoryScope scope, Content content, Provenance provenance, Duration ttl) throws IOException {
-        requireNonNull(ttl);
+        long ttlMillis;
+        try {
+            ttlMillis = requireNonNull(ttl).toMillis();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("Memory TTL is out of range");
+        }
+        if (ttlMillis < 1) {
+            throw new IllegalArgumentException("Memory TTL must be at least one millisecond");
+        }
         return inTransaction(Transaction.WRITE, connection -> {
             long created = clock.millis();
             long expiry;
             try {
-                expiry = Math.addExact(created, ttl.toMillis());
+                expiry = Math.addExact(created, ttlMillis);
             } catch (ArithmeticException overflow) {
                 throw new IllegalArgumentException("Memory TTL is out of range");
             }
             var record = new MemoryRecord(UUID.randomUUID(), content, provenance,
                     Instant.ofEpochMilli(created), Instant.ofEpochMilli(expiry));
             String profileKey = content instanceof Profile profile ? profile.key() : null;
+            if (profileKey != null) {
+                // A profile key holds one value per scope. Without a grant the scope has no rows to replace.
+                update(connection, "DELETE FROM memory_records WHERE scope = ? AND profile_key = ?",
+                        scope.storageKey(), profileKey);
+            }
             // A single write checks the grant and inserts. A concurrent revoke either wins first or cascades.
             int inserted = update(connection, """
                     INSERT INTO memory_records
@@ -128,7 +141,7 @@ public final class SqliteMemoryStore implements MemoryStore {
                     SELECT id, kind, profile_key, text, origin, source_id, created_at, expires_at
                     FROM memory_records JOIN memory_consent USING (scope)
                     WHERE scope = ? AND grant_type = ? AND kind = ? AND expires_at > ?
-                    ORDER BY created_at DESC, save_order DESC LIMIT ?
+                    ORDER BY save_order DESC LIMIT ?
                     """)) {
                 query.setString(1, scopeKey);
                 query.setString(2, Consent.requiredFor(scope).name());

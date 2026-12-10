@@ -112,59 +112,23 @@ final class SqliteMemoryStoreTest {
         assertEquals("Latest lantern", reopened.list(scope, Kind.EPISODIC, 1).getFirst().content().text());
         assertEquals(List.of("Latest lantern", "Earlier lantern"), reopened.list(scope, Kind.EPISODIC, 2).stream()
                 .map(record -> record.content().text()).toList());
+
+        clock.advance(Duration.ofMinutes(-1));
+        reopened.save(scope, new Episode("Saved after clock rollback"), SOURCE, TTL);
+        assertEquals("Saved after clock rollback", reopened.list(scope, Kind.EPISODIC, 1).getFirst().content().text());
     }
 
     @Test
-    void migratesVersionOneRowsAndContinuesTheirSaveOrder() throws Exception {
+    void replacesAProfileValueForTheSameKey() throws Exception {
         var file = db();
-        createPrivateFixture(file);
-        execute(file, """
-                CREATE TABLE memory_consent (
-                    scope TEXT PRIMARY KEY, grant_type TEXT NOT NULL, granted_at INTEGER NOT NULL
-                ) STRICT
-                """, """
-                CREATE TABLE memory_records (
-                    scope TEXT NOT NULL REFERENCES memory_consent(scope) ON DELETE CASCADE,
-                    id TEXT NOT NULL, kind TEXT NOT NULL, profile_key TEXT, text TEXT NOT NULL,
-                    origin TEXT NOT NULL, source_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-                    PRIMARY KEY (scope, id)
-                ) STRICT
-                """, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, created_at DESC, id)",
-                "CREATE INDEX memory_by_expiry ON memory_records(expires_at)",
-                "PRAGMA application_id = " + MemorySchema.APPLICATION_ID, "PRAGMA user_version = 1");
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.save(scope, new Profile("story.palette", MARKER), SOURCE, TTL);
+        var genre = store.save(scope, new Profile("story.genre", "Adventure"), SOURCE, TTL);
+        var palette = store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
 
-        var earlier = new MemoryRecord(new UUID(0, 0), new Episode("Legacy first"), SOURCE,
-                clock.instant(), clock.instant().plus(TTL));
-        var latest = new MemoryRecord(new UUID(-1, -1), new Episode("Legacy latest"), SOURCE,
-                clock.instant(), clock.instant().plus(TTL));
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
-                var grant = connection.prepareStatement("INSERT INTO memory_consent VALUES (?, 'ADULT_OPT_IN', ?)");
-                var record = connection.prepareStatement("""
-                        INSERT INTO memory_records VALUES (?, ?, 'EPISODIC', NULL, ?, ?, ?, ?, ?)
-                        """)) {
-            grant.setString(1, scope.storageKey());
-            grant.setLong(2, clock.millis());
-            grant.executeUpdate();
-            for (var legacy : List.of(earlier, latest)) {
-                record.setString(1, scope.storageKey());
-                record.setString(2, legacy.id().toString());
-                record.setString(3, legacy.content().text());
-                record.setString(4, legacy.provenance().origin().name());
-                record.setString(5, legacy.provenance().sourceId().toString());
-                record.setLong(6, legacy.createdAt().toEpochMilli());
-                record.setLong(7, legacy.expiresAt().toEpochMilli());
-                record.executeUpdate();
-            }
-        }
-
-        var migrated = open(file);
-        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
-        assertTrue(migrated.hasConsent(scope));
-        assertEquals(List.of(latest, earlier), migrated.list(scope, Kind.EPISODIC, 3));
-        var appended = migrated.save(scope, new Episode("Saved after migration"), SOURCE, TTL);
-        assertEquals(List.of(appended, latest, earlier), open(file).list(scope, Kind.EPISODIC, 3));
-        migrated.revokeConsent(scope);
-        assertEquals(0, integer(file, "SELECT count(*) FROM memory_records"));
+        assertEquals(List.of(palette, genre), open(file).list(scope, Kind.PROFILE, 10));
+        assertFalse(hasMarker(file));
     }
 
     @Test

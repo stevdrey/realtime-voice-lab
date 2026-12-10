@@ -14,7 +14,7 @@ Understand the GA protocol without an SDK hiding events; implement the audio loo
 Presets are configuration, not separate apps: Free Conversation, English Coach, Voice Calculator/Workspace and Restricted Interviewer. Basic UI: connection controls and model at top, conversation and inspector side by side, mic/stop controls below, metrics/status footer.
 
 ## Non-goals
-No SaaS, accounts, database, CV ingestion, web research, browser/WebRTC, MCP server, persistent history, deployment service or shared SDK extraction. Live is optional after MVP. Linux/headphones first; other devices are best-effort.
+No SaaS, accounts, database (except the local memory store in [ADR-007](ADR-007-Embedded-Memory.md)), CV ingestion, web research, browser/WebRTC, MCP server, persistent history, deployment service or shared SDK extraction. Live is optional after MVP. Linux/headphones first; other devices are best-effort.
 
 ## Success
 A clean offline build and tests, two-turn text and speech sessions, safe tool execution, correct stop/interrupt behavior and documented bounded manual smoke results.
