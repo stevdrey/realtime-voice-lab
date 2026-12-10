@@ -316,12 +316,20 @@ final class SqliteMemoryStoreTest {
 
     @ParameterizedTest
     @EnumSource(SchemaDamage.class)
-    void rejectsRestoredSchemasMissingRequiredKeys(SchemaDamage damage) throws Exception {
+    void rejectsRestoredSchemasWithIncompatibleKeys(SchemaDamage damage) throws Exception {
         var file = db();
         var store = open(file);
+        var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
+                scope.projectId(), Audience.CHILD);
+        var anotherAdult = new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT);
         store.grantConsent(scope, Consent.ADULT_OPT_IN);
-        var record = store.save(scope, new Profile("story.palette", MARKER), SOURCE, Duration.ofMillis(1));
-        assertEquals(List.of(record), open(file).list(scope, Kind.PROFILE, 1));
+        store.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        var record = store.save(scope, new Profile("story.palette", MARKER), SOURCE, TTL);
+        var childRecord = store.save(child, new Profile("story.genre", "Fictional adventure"), SOURCE, TTL);
+        store.save(scope, new Episode("Expiring story detail"), SOURCE, Duration.ofMillis(1));
+        var valid = open(file);
+        assertEquals(List.of(record), valid.list(scope, Kind.PROFILE, 1));
+        assertEquals(List.of(childRecord), valid.list(child, Kind.PROFILE, 1));
 
         restoreWithSchemaDamage(file, damage);
         assertEquals(MemorySchema.APPLICATION_ID, integer(file, "PRAGMA application_id"));
@@ -334,10 +342,14 @@ final class SqliteMemoryStoreTest {
                 () -> assertThrows(IOException.class, () -> open(file)),
                 () -> assertThrows(IOException.class, () -> store.hasConsent(scope)),
                 () -> assertThrows(IOException.class, () -> store.list(scope, Kind.PROFILE, 1)),
-                () -> assertThrows(IOException.class, () -> store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class,
+                        () -> store.save(child, new Profile("story.palette", "Teal"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(anotherAdult, Consent.ADULT_OPT_IN)),
                 () -> assertThrows(IOException.class, () -> store.delete(scope, record.id())),
                 () -> assertThrows(IOException.class, () -> store.revokeConsent(scope)),
-                () -> assertArrayEquals(restoredBytes, Files.readAllBytes(file)));
+                () -> assertArrayEquals(restoredBytes, Files.readAllBytes(file)),
+                () -> assertEquals(3, integer(file, "SELECT count(*) FROM memory_records")),
+                () -> assertEquals(2, integer(file, "SELECT count(*) FROM memory_consent")));
     }
 
     @Test
@@ -545,8 +557,17 @@ final class SqliteMemoryStoreTest {
             execute(file, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)",
                     "CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
         }
-        if (damage == SchemaDamage.PARTIAL_PROFILE_KEY) {
-            execute(file, "CREATE UNIQUE INDEX partial_profile_key ON memory_records(scope, profile_key) WHERE text = 'Teal'");
+        switch (damage) {
+            case PARTIAL_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX partial_profile_key ON memory_records(scope, profile_key) WHERE text = 'Teal'
+                    """);
+            case EXTRA_PARTIAL_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX global_partial_key ON memory_records(profile_key) WHERE kind = 'PROFILE'
+                    """);
+            case EXTRA_EXPRESSION_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX global_expression_key ON memory_records(lower(profile_key))
+                    """);
+            default -> {}
         }
     }
 
@@ -556,7 +577,15 @@ final class SqliteMemoryStoreTest {
         MISSING_RECORD_KEY("memory_records", "UNIQUE (scope, id),", ""),
         MISSING_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
         PARTIAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
-        MISSING_CONSENT_KEY("memory_consent", "scope TEXT PRIMARY KEY", "scope TEXT NOT NULL UNIQUE");
+        MISSING_CONSENT_KEY("memory_consent", "scope TEXT PRIMARY KEY", "scope TEXT NOT NULL UNIQUE"),
+        GLOBAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),",
+                "UNIQUE (scope, profile_key), UNIQUE (profile_key),"),
+        GLOBAL_REPLACING_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),",
+                "UNIQUE (scope, profile_key), UNIQUE (profile_key) ON CONFLICT REPLACE,"),
+        EXTRA_PARTIAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", "UNIQUE (scope, profile_key),"),
+        EXTRA_EXPRESSION_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", "UNIQUE (scope, profile_key),"),
+        GLOBAL_REPLACING_GRANT_TYPE("memory_consent", "granted_at INTEGER NOT NULL",
+                "granted_at INTEGER NOT NULL, UNIQUE (grant_type) ON CONFLICT REPLACE");
 
         private final String table;
         private final String clause;

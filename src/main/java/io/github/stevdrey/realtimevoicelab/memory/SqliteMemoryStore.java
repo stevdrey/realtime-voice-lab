@@ -58,7 +58,7 @@ public final class SqliteMemoryStore implements MemoryStore {
             throw new IllegalArgumentException("Invalid consent for memory scope");
         }
         inTransaction(Transaction.WRITE, connection -> update(connection, """
-                INSERT INTO memory_consent(scope, grant_type, granted_at) VALUES (?, ?, ?)
+                INSERT OR ABORT INTO memory_consent(scope, grant_type, granted_at) VALUES (?, ?, ?)
                 ON CONFLICT(scope) DO NOTHING
                 """, scope.storageKey(), consent.name(), clock.millis()));
     }
@@ -113,7 +113,7 @@ public final class SqliteMemoryStore implements MemoryStore {
             }
             // A single write checks the grant and inserts. A concurrent revoke either wins first or cascades.
             int inserted = update(connection, """
-                    INSERT INTO memory_records
+                    INSERT OR ABORT INTO memory_records
                         (scope, id, kind, profile_key, text, origin, source_id, created_at, expires_at)
                     SELECT scope, ?, ?, ?, ?, ?, ?, ?, ?
                     FROM memory_consent WHERE scope = ? AND grant_type = ?

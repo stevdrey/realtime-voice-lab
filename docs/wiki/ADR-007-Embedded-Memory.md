@@ -16,7 +16,7 @@ The memory experiments need to test durable consent, provenance, scope isolation
 
 Use the pinned Xerial JDBC driver for embedded SQLite in the existing Java desktop module. This supersedes ADR-001's exclusion of a database for this dedicated local memory store. Store approved episodic summaries, semantic text and keyed profile preferences with one value per key. Keep working history in memory. Apply exact scope and consent checks in the store, use explicit TTLs, and delete all records in the affected scope when consent is revoked.
 
-Mark the database with a dedicated SQLite application ID and schema version. Initialize version 1 transactionally from an empty file. An explicit integer primary key records save order, and listing uses it so wall-clock changes cannot reorder records. Profile keys are unique per scope. Verify the ID, version, save-order and consent primary keys, scoped uniqueness and cascading consent foreign key in the same transaction as each operation. Reject incompatible files and preserve them for operator recovery.
+Mark the database with a dedicated SQLite application ID and schema version. Initialize version 1 transactionally from an empty file. An explicit integer primary key records save order, and listing uses it so wall-clock changes cannot reorder records. Profile keys are unique per scope. In each operation's transaction, verify the ID, version, primary keys and cascading consent foreign key. The only permitted unique indexes cover the consent scope, the record ID within a scope and the profile key within a scope. Reject incompatible files and preserve them for operator recovery.
 
 ## Consequences
 

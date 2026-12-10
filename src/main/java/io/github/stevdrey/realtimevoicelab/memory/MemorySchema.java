@@ -88,21 +88,36 @@ final class MemorySchema {
     }
 
     private static void requireScopedUniqueKeys(Statement sql) throws SQLException {
+        var recordKeys = uniqueIndexColumns(sql, "memory_records");
+        if (recordKeys.size() != 2 || !hasScopedUniqueKey(recordKeys, "id")
+                || !hasScopedUniqueKey(recordKeys, "profile_key")) {
+            throw new SQLException("Incompatible memory record unique keys");
+        }
+        var consentKeys = uniqueIndexColumns(sql, "memory_consent");
+        if (consentKeys.size() != 1 || !consentKeys.contains(List.of("scope"))) {
+            throw new SQLException("Incompatible memory consent unique keys");
+        }
+    }
+
+    private static Collection<List<String>> uniqueIndexColumns(Statement sql, String table) throws SQLException {
         var indexColumns = new HashMap<String, List<String>>();
-        try (var keys = sql.executeQuery("""
-                SELECT i.name AS index_name, CASE WHEN upper(k.coll) = 'BINARY' THEN k.name END AS column_name
-                FROM pragma_index_list('memory_records', 'main') AS i
-                JOIN pragma_index_xinfo(i.name, 'main') AS k ON k."key" = 1
-                WHERE i."unique" = 1 AND i.partial = 0
+        // Include every unique index. A partial or expression key cannot satisfy the allowlist.
+        try (var query = sql.getConnection().prepareStatement("""
+                SELECT i.name AS index_name,
+                       CASE WHEN i.partial = 0 AND upper(k.coll) = 'BINARY' THEN k.name END AS column_name
+                FROM pragma_index_list(?, 'main') AS i
+                LEFT JOIN pragma_index_xinfo(i.name, 'main') AS k ON k."key" = 1
+                WHERE i."unique" = 1
                 """)) {
-            while (keys.next()) {
-                indexColumns.computeIfAbsent(keys.getString("index_name"), ignored -> new ArrayList<>())
-                        .add(keys.getString("column_name"));
+            query.setString(1, table);
+            try (var keys = query.executeQuery()) {
+                while (keys.next()) {
+                    indexColumns.computeIfAbsent(keys.getString("index_name"), ignored -> new ArrayList<>())
+                            .add(keys.getString("column_name"));
+                }
             }
         }
-        if (!hasScopedUniqueKey(indexColumns.values(), "id") || !hasScopedUniqueKey(indexColumns.values(), "profile_key")) {
-            throw new SQLException("Missing or invalid scoped memory unique key");
-        }
+        return indexColumns.values();
     }
 
     private static boolean hasScopedUniqueKey(Collection<List<String>> indexes, String column) {
