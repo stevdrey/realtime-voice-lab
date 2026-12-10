@@ -6,7 +6,10 @@ import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 
-/** In-memory text for one session. The session owner closes it when its scope or session ends. */
+/**
+ * In-memory text for one session. The session owner chooses a capacity within its turn and text budget
+ * and closes the buffer when its scope or session ends.
+ */
 public final class WorkingMemory implements AutoCloseable {
     public enum Speaker { USER, ASSISTANT }
 
@@ -56,10 +59,12 @@ public final class WorkingMemory implements AutoCloseable {
         turns.addLast(turn);
     }
 
+    /** Returns an immutable copy. Callers must discard it when its scope or session ends. */
     public synchronized List<Turn> snapshot() {
         return List.copyOf(turns);
     }
 
+    /** Clears the internal buffer. Previously returned snapshots belong to their callers. */
     @Override
     public synchronized void close() {
         closed = true;

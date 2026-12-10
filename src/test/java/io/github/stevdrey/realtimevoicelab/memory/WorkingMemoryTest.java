@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WorkingMemoryTest {
     @Test
-    void boundsHistoryAndErasesTheSessionOnClose() {
+    void boundsHistoryAndClearsTheBufferOnClose() {
         var scope = new MemoryScope(UUID.randomUUID(), RoleDefinition.COMIC_CREATOR_COACH,
                 Optional.empty(), Audience.CHILD);
         var previous = new WorkingMemory(scope, UUID.randomUUID(), 2);
@@ -25,12 +25,15 @@ final class WorkingMemoryTest {
             previous.append(new Turn(Speaker.USER, "A moon garden"));
             previous.append(reply);
             previous.append(last);
-            assertEquals(List.of(reply, last), previous.snapshot());
+            var callerSnapshot = previous.snapshot();
+            assertEquals(List.of(reply, last), callerSnapshot);
             assertEquals(scope, previous.scope());
             assertNotEquals(previous.sessionId(), next.sessionId());
             assertTrue(next.snapshot().isEmpty());
             previous.close();
             assertTrue(previous.snapshot().isEmpty());
+            assertEquals(List.of(reply, last), callerSnapshot);
+            assertThrows(UnsupportedOperationException.class, callerSnapshot::clear);
             assertThrows(IllegalStateException.class, () -> previous.append(last));
             assertFalse(last.toString().contains(last.text()));
         }

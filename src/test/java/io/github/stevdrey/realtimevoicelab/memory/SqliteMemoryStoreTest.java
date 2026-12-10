@@ -14,9 +14,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Episode;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Kind;
@@ -29,6 +31,8 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
 import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -129,6 +133,58 @@ final class SqliteMemoryStoreTest {
 
         assertEquals(List.of(palette, genre), open(file).list(scope, Kind.PROFILE, 10));
         assertFalse(hasMarker(file));
+    }
+
+    @Test
+    void replacesAProfileKeyOnlyInItsExactScope() throws Exception {
+        var file = db();
+        var store = open(file);
+        var other = new MemoryScope(UUID.randomUUID(), scope.role(), Optional.of(UUID.randomUUID()), Audience.ADULT);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(other, Consent.ADULT_OPT_IN);
+        store.save(scope, new Profile("story.palette", "Indigo"), SOURCE, TTL);
+        var otherPalette = store.save(other, new Profile("story.palette", "Gold"), SOURCE, TTL);
+        var replaced = store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
+
+        var reopened = open(file);
+        assertEquals(List.of(replaced), reopened.list(scope, Kind.PROFILE, 10));
+        assertEquals(List.of(otherPalette), reopened.list(other, Kind.PROFILE, 10));
+    }
+
+    @Test
+    void concurrentProfileSavesKeepTheLastWriteAndAnIndependentKey() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var genre = store.save(scope, new Profile("story.genre", "Adventure"), SOURCE, TTL);
+        var sequence = new AtomicLong();
+        var writeClock = new TestClock() {
+            @Override
+            public Instant instant() {
+                // save samples the clock after acquiring the write reservation.
+                return super.instant().plusMillis(sequence.getAndIncrement());
+            }
+        };
+        var first = new SqliteMemoryStore(file, writeClock);
+        var second = new SqliteMemoryStore(file, writeClock);
+        var start = new CyclicBarrier(2);
+        Callable<MemoryRecord> saveTeal = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            return first.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
+        };
+        Callable<MemoryRecord> saveGold = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            return second.save(scope, new Profile("story.palette", "Gold"), SOURCE, TTL);
+        };
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var teal = workers.submit(saveTeal);
+            var gold = workers.submit(saveGold);
+            var savedTeal = teal.get(10, TimeUnit.SECONDS);
+            var savedGold = gold.get(10, TimeUnit.SECONDS);
+            assertNotEquals(savedTeal.createdAt(), savedGold.createdAt());
+            var last = savedTeal.createdAt().isAfter(savedGold.createdAt()) ? savedTeal : savedGold;
+            assertEquals(List.of(last, genre), open(file).list(scope, Kind.PROFILE, 10));
+        }
     }
 
     @Test
@@ -256,6 +312,32 @@ final class SqliteMemoryStoreTest {
                 () -> assertThrows(IOException.class, () -> store.list(child, Kind.EPISODIC, 1)),
                 () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent")),
                 () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_records")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(SchemaDamage.class)
+    void rejectsRestoredSchemasMissingRequiredKeys(SchemaDamage damage) throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var record = store.save(scope, new Profile("story.palette", MARKER), SOURCE, Duration.ofMillis(1));
+        assertEquals(List.of(record), open(file).list(scope, Kind.PROFILE, 1));
+
+        restoreWithSchemaDamage(file, damage);
+        assertEquals(MemorySchema.APPLICATION_ID, integer(file, "PRAGMA application_id"));
+        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
+        assertEquals(1, integer(file, "SELECT count(*) FROM pragma_foreign_key_list('memory_records')"));
+        var restoredBytes = Files.readAllBytes(file);
+        clock.advance(Duration.ofMillis(1));
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> open(file)),
+                () -> assertThrows(IOException.class, () -> store.hasConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.list(scope, Kind.PROFILE, 1)),
+                () -> assertThrows(IOException.class, () -> store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class, () -> store.delete(scope, record.id())),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(scope)),
+                () -> assertArrayEquals(restoredBytes, Files.readAllBytes(file)));
     }
 
     @Test
@@ -441,7 +523,53 @@ final class SqliteMemoryStoreTest {
         }
     }
 
-    private static final class TestClock extends Clock {
+    private void restoreWithSchemaDamage(Path file, SchemaDamage damage) throws Exception {
+        String ddl;
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var query = connection.prepareStatement("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?")) {
+            query.setString(1, damage.table);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                ddl = rows.getString(1);
+            }
+        }
+        assertTrue(ddl.contains(damage.clause));
+        String restored = "restored_" + damage.table;
+        execute(file, "PRAGMA foreign_keys = OFF",
+                ddl.replace("CREATE TABLE " + damage.table, "CREATE TABLE " + restored)
+                        .replace(damage.clause, damage.replacement),
+                "INSERT INTO " + restored + " SELECT * FROM " + damage.table,
+                "DROP TABLE " + damage.table,
+                "ALTER TABLE " + restored + " RENAME TO " + damage.table);
+        if ("memory_records".equals(damage.table)) {
+            execute(file, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)",
+                    "CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
+        }
+        if (damage == SchemaDamage.PARTIAL_PROFILE_KEY) {
+            execute(file, "CREATE UNIQUE INDEX partial_profile_key ON memory_records(scope, profile_key) WHERE text = 'Teal'");
+        }
+    }
+
+    private enum SchemaDamage {
+        MISSING_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER"),
+        NON_ALIAS_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER PRIMARY KEY DESC"),
+        MISSING_RECORD_KEY("memory_records", "UNIQUE (scope, id),", ""),
+        MISSING_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
+        PARTIAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
+        MISSING_CONSENT_KEY("memory_consent", "scope TEXT PRIMARY KEY", "scope TEXT NOT NULL UNIQUE");
+
+        private final String table;
+        private final String clause;
+        private final String replacement;
+
+        SchemaDamage(String table, String clause, String replacement) {
+            this.table = table;
+            this.clause = clause;
+            this.replacement = replacement;
+        }
+    }
+
+    private static class TestClock extends Clock {
         private Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }

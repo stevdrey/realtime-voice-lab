@@ -2,6 +2,10 @@ package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 
 /** Schema initialization and ownership checks for the dedicated SQLite file. */
 final class MemorySchema {
@@ -37,13 +41,15 @@ final class MemorySchema {
             throw new SQLException("Unsupported memory database");
         }
         // Execute a schema-dependent query before inspecting the foreign key. A connection may have cached
-        // the empty schema before another opener committed the migration.
+        // the empty schema before another opener committed initialization.
         sql.executeQuery("""
                 SELECT save_order, memory_records.scope, id, kind, profile_key, text, origin, source_id,
                        created_at, expires_at, grant_type, granted_at
                 FROM memory_records JOIN memory_consent USING (scope) LIMIT 0
                 """).close();
         requireConsentCascade(sql);
+        requirePrimaryKeys(sql);
+        requireScopedUniqueKeys(sql);
     }
 
     private static void requireConsentCascade(Statement sql) throws SQLException {
@@ -55,6 +61,52 @@ final class MemorySchema {
                 throw new SQLException("Missing or invalid memory consent cascade");
             }
         }
+    }
+
+    private static void requirePrimaryKeys(Statement sql) throws SQLException {
+        // A rowid alias has no separate primary-key index. INTEGER PRIMARY KEY DESC and WITHOUT ROWID do.
+        try (var keys = sql.executeQuery("""
+                SELECT
+                    (SELECT count(*) FROM pragma_table_info('memory_records', 'main') WHERE pk > 0) = 1
+                    AND EXISTS (
+                        SELECT 1 FROM pragma_table_info('memory_records', 'main')
+                        WHERE name = 'save_order' AND upper(type) = 'INTEGER' AND pk = 1
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pragma_index_list('memory_records', 'main') WHERE origin = 'pk'
+                    ) AS save_order_key,
+                    (SELECT count(*) FROM pragma_table_info('memory_consent', 'main') WHERE pk > 0) = 1
+                    AND EXISTS (
+                        SELECT 1 FROM pragma_table_info('memory_consent', 'main')
+                        WHERE name = 'scope' AND upper(type) = 'TEXT' AND "notnull" = 1 AND pk = 1
+                    ) AS consent_key
+                """)) {
+            if (!keys.next() || !keys.getBoolean("save_order_key") || !keys.getBoolean("consent_key")) {
+                throw new SQLException("Missing or invalid memory primary key");
+            }
+        }
+    }
+
+    private static void requireScopedUniqueKeys(Statement sql) throws SQLException {
+        var indexColumns = new HashMap<String, List<String>>();
+        try (var keys = sql.executeQuery("""
+                SELECT i.name AS index_name, CASE WHEN upper(k.coll) = 'BINARY' THEN k.name END AS column_name
+                FROM pragma_index_list('memory_records', 'main') AS i
+                JOIN pragma_index_xinfo(i.name, 'main') AS k ON k."key" = 1
+                WHERE i."unique" = 1 AND i.partial = 0
+                """)) {
+            while (keys.next()) {
+                indexColumns.computeIfAbsent(keys.getString("index_name"), ignored -> new ArrayList<>())
+                        .add(keys.getString("column_name"));
+            }
+        }
+        if (!hasScopedUniqueKey(indexColumns.values(), "id") || !hasScopedUniqueKey(indexColumns.values(), "profile_key")) {
+            throw new SQLException("Missing or invalid scoped memory unique key");
+        }
+    }
+
+    private static boolean hasScopedUniqueKey(Collection<List<String>> indexes, String column) {
+        return indexes.stream().anyMatch(key -> key.size() == 2 && key.contains("scope") && key.contains(column));
     }
 
     private static boolean isEmpty(Statement sql) throws SQLException {

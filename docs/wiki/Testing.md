@@ -360,9 +360,9 @@ For a desktop walkthrough, create a fictional story, choose **Projects**, name a
 ./gradlew --offline clean build
 ```
 
-On Fedora 45 with Temurin 27.0.1.1+4, all 19 focused memory tests and the packaged-module check passed. The POSIX permissions and timestamp tie regressions reproduced both findings before the fixes.
+On Fedora 45 with Temurin 27.0.1.1+4, all 27 focused memory tests and the packaged-module check passed. All six restored-schema fixtures reproduced the missing-key validation gap before the fix.
 
-The tests use synthetic text, temporary SQLite files and an adjustable clock. They cover session-local bounds and cleanup, initialization and reopen, provenance round trips, isolation across scope dimensions, default-off behavior, parental consent, scoped deletion, revocation during a concurrent save, expiry and corruption. Regression tests cover clock rollback after an observed expiry, rejection of a restored schema missing the consent cascade, rejection of a future schema version by an existing store, and inspection of the current schema after concurrent initialization. They also check POSIX permissions before initialization and during use, save ordering for identical timestamps after reopen and SQLite maintenance, save ordering after a clock rollback, and replacement of a profile value for the same key.
+The tests use synthetic text, temporary SQLite files and an adjustable clock. They cover session-local bounds and snapshot lifetime, initialization and reopen, provenance round trips, isolation across scope dimensions, default-off behavior, parental consent, scoped deletion, revocation during a concurrent save, expiry and corruption. Regression tests cover clock rollback after an observed expiry, rejection of restored schemas missing required keys, rejection of a future schema version by an existing store, and inspection of the current schema after concurrent initialization. They also check POSIX permissions before initialization and during use, save ordering after reopen and clock rollback, and profile replacement across scopes and concurrent saves.
 
 Deletion tests check that a synthetic marker disappears from the current database file. The modular check loads SQLite JDBC and its native library from the same module path as the packaged app and reopens a saved record.
 
