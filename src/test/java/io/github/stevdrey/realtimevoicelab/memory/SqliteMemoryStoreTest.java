@@ -1,0 +1,612 @@
+package io.github.stevdrey.realtimevoicelab.memory;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.sql.DriverManager;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Episode;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Kind;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Origin;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Profile;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Provenance;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Semantic;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryScope.Audience;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+final class SqliteMemoryStoreTest {
+    private static final Duration TTL = Duration.ofMinutes(10);
+    private static final Provenance SOURCE = new Provenance(Origin.OPERATOR_REVIEWED, UUID.randomUUID());
+    private static final String MARKER = "FICTIONAL_MOON_GARDEN_MARKER";
+
+    @TempDir Path directory;
+    private final TestClock clock = new TestClock();
+    private final MemoryScope scope = new MemoryScope(UUID.randomUUID(), RoleDefinition.ENGLISH_COACH,
+            Optional.of(UUID.randomUUID()), Audience.ADULT);
+
+    @Test
+    void migratesAnEmptyFileAndReopensAllDurableKindsWithProvenance() throws Exception {
+        var file = directory.resolve("local memory #1.sqlite");
+        createPrivateFixture(file);
+        var store = open(file);
+        assertEquals(MemorySchema.APPLICATION_ID, integer(file, "PRAGMA application_id"));
+        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
+        assertFalse(store.hasConsent(scope));
+        assertThrows(IllegalStateException.class, () -> store.save(scope, new Episode(MARKER), SOURCE, TTL));
+        assertFalse(hasMarker(file));
+
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var episode = store.save(scope, new Episode("The lantern lit up 🌙"), SOURCE, TTL);
+        var fact = store.save(scope, new Semantic("The moon garden has two paths"), SOURCE, TTL);
+        var preference = store.save(scope, new Profile("story.palette", "índigo"), SOURCE, TTL);
+        assertEquals(SOURCE, preference.provenance());
+        assertEquals(clock.instant(), preference.createdAt());
+        assertEquals(clock.instant().plus(TTL), preference.expiresAt());
+
+        var reopened = open(file);
+        assertTrue(reopened.hasConsent(scope));
+        assertEquals(List.of(episode), reopened.list(scope, Kind.EPISODIC, 10));
+        assertEquals(List.of(fact), reopened.list(scope, Kind.SEMANTIC, 10));
+        assertEquals(List.of(preference), reopened.list(scope, Kind.PROFILE, 10));
+    }
+
+    @Test
+    void filtersByEveryScopeDimensionBeforeLimitingAndDeleting() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var original = store.save(scope, new Episode("Original scope"), SOURCE, TTL);
+        clock.advance(Duration.ofSeconds(1));
+        var wrongScopes = List.of(
+                new MemoryScope(UUID.randomUUID(), scope.role(), scope.projectId(), Audience.ADULT),
+                new MemoryScope(scope.profileId(), RoleDefinition.FREE_CONVERSATION, scope.projectId(), Audience.ADULT),
+                new MemoryScope(scope.profileId(), scope.role(), Optional.of(UUID.randomUUID()), Audience.ADULT),
+                new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT),
+                new MemoryScope(scope.profileId(), scope.role(), scope.projectId(), Audience.CHILD));
+        for (var other : wrongScopes) {
+            assertFalse(store.hasConsent(other));
+            assertTrue(store.list(other, Kind.EPISODIC, 1).isEmpty());
+            store.grantConsent(other, other.audience() == Audience.CHILD ? Consent.PARENTAL_OPT_IN : Consent.ADULT_OPT_IN);
+            var saved = store.save(other, new Episode("Different scope"), SOURCE, TTL);
+            assertEquals(List.of(saved), store.list(other, Kind.EPISODIC, 1));
+            assertFalse(store.delete(other, original.id()));
+            assertFalse(store.delete(scope, saved.id()));
+        }
+        assertEquals(List.of(original), store.list(scope, Kind.EPISODIC, 1));
+    }
+
+    @Test
+    void listsTheLatestSaveFirstWhenTimestampsTie() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var earlier = store.save(scope, new Episode("Earlier lantern"), SOURCE, TTL);
+        var latest = store.save(scope, new Episode("Latest lantern"), SOURCE, TTL);
+        assertEquals(earlier.createdAt(), latest.createdAt());
+        // Make UUID order conflict with save order, regardless of the generated values.
+        execute(file, "UPDATE memory_records SET id = '00000000-0000-0000-0000-000000000000' WHERE id = '"
+                + earlier.id() + "'");
+        execute(file, "UPDATE memory_records SET id = 'ffffffff-ffff-ffff-ffff-ffffffffffff' WHERE id = '"
+                + latest.id() + "'");
+        execute(file, "VACUUM");
+
+        var reopened = open(file);
+        assertEquals("Latest lantern", reopened.list(scope, Kind.EPISODIC, 1).getFirst().content().text());
+        assertEquals(List.of("Latest lantern", "Earlier lantern"), reopened.list(scope, Kind.EPISODIC, 2).stream()
+                .map(record -> record.content().text()).toList());
+
+        clock.advance(Duration.ofMinutes(-1));
+        reopened.save(scope, new Episode("Saved after clock rollback"), SOURCE, TTL);
+        assertEquals("Saved after clock rollback", reopened.list(scope, Kind.EPISODIC, 1).getFirst().content().text());
+    }
+
+    @Test
+    void replacesAProfileValueForTheSameKey() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.save(scope, new Profile("story.palette", MARKER), SOURCE, TTL);
+        var genre = store.save(scope, new Profile("story.genre", "Adventure"), SOURCE, TTL);
+        var palette = store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
+
+        assertEquals(List.of(palette, genre), open(file).list(scope, Kind.PROFILE, 10));
+        assertFalse(hasMarker(file));
+    }
+
+    @Test
+    void replacesAProfileKeyOnlyInItsExactScope() throws Exception {
+        var file = db();
+        var store = open(file);
+        var other = new MemoryScope(UUID.randomUUID(), scope.role(), Optional.of(UUID.randomUUID()), Audience.ADULT);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(other, Consent.ADULT_OPT_IN);
+        store.save(scope, new Profile("story.palette", "Indigo"), SOURCE, TTL);
+        var otherPalette = store.save(other, new Profile("story.palette", "Gold"), SOURCE, TTL);
+        var replaced = store.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
+
+        var reopened = open(file);
+        assertEquals(List.of(replaced), reopened.list(scope, Kind.PROFILE, 10));
+        assertEquals(List.of(otherPalette), reopened.list(other, Kind.PROFILE, 10));
+    }
+
+    @Test
+    void concurrentProfileSavesKeepTheLastWriteAndAnIndependentKey() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var genre = store.save(scope, new Profile("story.genre", "Adventure"), SOURCE, TTL);
+        var sequence = new AtomicLong();
+        var writeClock = new TestClock() {
+            @Override
+            public Instant instant() {
+                // save samples the clock after acquiring the write reservation.
+                return super.instant().plusMillis(sequence.getAndIncrement());
+            }
+        };
+        var first = new SqliteMemoryStore(file, writeClock);
+        var second = new SqliteMemoryStore(file, writeClock);
+        var start = new CyclicBarrier(2);
+        Callable<MemoryRecord> saveTeal = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            return first.save(scope, new Profile("story.palette", "Teal"), SOURCE, TTL);
+        };
+        Callable<MemoryRecord> saveGold = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            return second.save(scope, new Profile("story.palette", "Gold"), SOURCE, TTL);
+        };
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var teal = workers.submit(saveTeal);
+            var gold = workers.submit(saveGold);
+            var savedTeal = teal.get(10, TimeUnit.SECONDS);
+            var savedGold = gold.get(10, TimeUnit.SECONDS);
+            assertNotEquals(savedTeal.createdAt(), savedGold.createdAt());
+            var last = savedTeal.createdAt().isAfter(savedGold.createdAt()) ? savedTeal : savedGold;
+            assertEquals(List.of(last, genre), open(file).list(scope, Kind.PROFILE, 10));
+        }
+    }
+
+    @Test
+    void requiresParentalConsentAndRevocationRemovesOnlyThatScopesRecords() throws Exception {
+        var file = db();
+        var store = open(file);
+        var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
+                scope.projectId(), Audience.CHILD);
+        assertThrows(IllegalArgumentException.class, () -> new MemoryScope(child.profileId(), child.role(),
+                child.projectId(), Audience.ADULT));
+        assertThrows(IllegalArgumentException.class, () -> store.grantConsent(child, Consent.ADULT_OPT_IN));
+        assertThrows(IllegalArgumentException.class, () -> store.grantConsent(scope, Consent.PARENTAL_OPT_IN));
+        assertThrows(IllegalStateException.class, () -> store.save(child, new Episode(MARKER), SOURCE, TTL));
+        assertTrue(store.list(child, Kind.EPISODIC, 1).isEmpty());
+
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var adultRecord = store.save(scope, new Episode("Adult fixture"), SOURCE, TTL);
+        store.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        store.save(child, new Episode(MARKER), SOURCE, TTL);
+        store.save(child, new Semantic("Child fiction fixture"), SOURCE, TTL);
+        assertTrue(hasMarker(file));
+        store.revokeConsent(child);
+        store.revokeConsent(child);
+
+        var reopened = open(file);
+        assertFalse(reopened.hasConsent(child));
+        assertFalse(hasMarker(file));
+        assertThrows(IllegalStateException.class, () -> reopened.save(child, new Episode(MARKER), SOURCE, TTL));
+        reopened.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        assertTrue(reopened.list(child, Kind.EPISODIC, 1).isEmpty());
+        assertTrue(reopened.list(child, Kind.SEMANTIC, 1).isEmpty());
+        assertEquals(List.of(adultRecord), reopened.list(scope, Kind.EPISODIC, 1));
+    }
+
+    @Test
+    void purgesAtTheExpirationBoundaryAndDoesNotResurfaceAfterClockRollback() throws Exception {
+        var file = db();
+        var store = open(file);
+        var otherScope = new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(otherScope, Consent.ADULT_OPT_IN);
+        var shortLived = store.save(scope, new Episode(MARKER), SOURCE, Duration.ofMillis(1));
+        store.save(otherScope, new Episode("Fictional detail from another scope"), SOURCE, Duration.ofMillis(1));
+        assertEquals(List.of(shortLived), store.list(scope, Kind.EPISODIC, 1));
+        clock.advance(Duration.ofMillis(1));
+        assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
+        clock.advance(Duration.ofMillis(-1));
+        assertTrue(open(file).list(scope, Kind.EPISODIC, 1).isEmpty());
+        assertFalse(hasMarker(file));
+        assertFalse(store.delete(scope, shortLived.id()));
+
+        clock.advance(Duration.ofMillis(1));
+        assertEquals(1, store.purgeExpired());
+        assertEquals(0, store.purgeExpired());
+    }
+
+    @Test
+    void deletesOneRecordAndPurgesExpiredRecordsAtReopen() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var deleted = store.save(scope, new Episode(MARKER), SOURCE, TTL);
+        var expiring = store.save(scope, new Semantic("Short-lived"), SOURCE, Duration.ofMillis(1));
+        var keeper = store.save(scope, new Profile("story.genre", "Adventure"), SOURCE, TTL);
+
+        assertTrue(store.delete(scope, deleted.id()));
+        assertFalse(store.delete(scope, deleted.id()));
+        assertFalse(hasMarker(file));
+        clock.advance(Duration.ofMillis(1));
+        var reopened = open(file);
+        assertFalse(reopened.delete(scope, expiring.id()));
+        assertTrue(reopened.list(scope, Kind.EPISODIC, 1).isEmpty());
+        assertEquals(List.of(keeper), reopened.list(scope, Kind.PROFILE, 1));
+    }
+
+    @Test
+    void rejectsCorruptOrUnownedFilesWithoutReplacingThem() throws Exception {
+        var file = db();
+        createPrivateFixture(file);
+        var bytes = "Invalid SQLite file with a synthetic marker".repeat(32).getBytes(StandardCharsets.UTF_8);
+        Files.write(file, bytes);
+        var failure = assertThrows(IOException.class, () -> open(file));
+        assertArrayEquals(bytes, Files.readAllBytes(file));
+        assertFalse(failure.toString().contains(directory.toString()));
+        assertNull(failure.getCause());
+
+        var unrelated = directory.resolve("other.sqlite");
+        createPrivateFixture(unrelated);
+        execute(unrelated, "CREATE TABLE other (value TEXT)");
+        assertThrows(IOException.class, () -> open(unrelated));
+        assertEquals(0, integer(unrelated, "PRAGMA user_version"));
+        assertEquals(1, integer(unrelated, "SELECT count(*) FROM sqlite_schema WHERE name = 'other'"));
+    }
+
+    @Test
+    void failsClosedOnFutureVersionsAndMissingSchema() throws Exception {
+        var file = db();
+        open(file);
+        execute(file, "PRAGMA user_version = 999");
+        assertThrows(IOException.class, () -> open(file));
+        assertEquals(999, integer(file, "PRAGMA user_version"));
+
+        execute(file, "PRAGMA user_version = " + MemorySchema.VERSION);
+        execute(file, "DROP TABLE memory_consent");
+        assertThrows(IOException.class, () -> open(file));
+        assertEquals(0, integer(file, "SELECT count(*) FROM sqlite_schema WHERE name = 'memory_consent'"));
+    }
+
+    @Test
+    void rejectsARestoredSchemaWithoutTheConsentCascade() throws Exception {
+        var file = db();
+        var store = open(file);
+        var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
+                scope.projectId(), Audience.CHILD);
+        store.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        store.save(child, new Episode(MARKER), SOURCE, TTL);
+        execute(file, "CREATE TABLE restored_memory_records AS SELECT * FROM memory_records");
+        execute(file, "DROP TABLE memory_records");
+        execute(file, "ALTER TABLE restored_memory_records RENAME TO memory_records");
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> open(file)),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(child)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(child, Consent.PARENTAL_OPT_IN)),
+                () -> assertThrows(IOException.class, () -> store.list(child, Kind.EPISODIC, 1)),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_records")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(SchemaDamage.class)
+    void rejectsRestoredSchemasWithIncompatibleKeys(SchemaDamage damage) throws Exception {
+        var file = db();
+        var store = open(file);
+        var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
+                scope.projectId(), Audience.CHILD);
+        var anotherAdult = new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(child, Consent.PARENTAL_OPT_IN);
+        var record = store.save(scope, new Profile("story.palette", MARKER), SOURCE, TTL);
+        var childRecord = store.save(child, new Profile("story.genre", "Fictional adventure"), SOURCE, TTL);
+        store.save(scope, new Episode("Expiring story detail"), SOURCE, Duration.ofMillis(1));
+        var valid = open(file);
+        assertEquals(List.of(record), valid.list(scope, Kind.PROFILE, 1));
+        assertEquals(List.of(childRecord), valid.list(child, Kind.PROFILE, 1));
+
+        restoreWithSchemaDamage(file, damage);
+        assertEquals(MemorySchema.APPLICATION_ID, integer(file, "PRAGMA application_id"));
+        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
+        assertEquals(1, integer(file, "SELECT count(*) FROM pragma_foreign_key_list('memory_records')"));
+        var restoredBytes = Files.readAllBytes(file);
+        clock.advance(Duration.ofMillis(1));
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> open(file)),
+                () -> assertThrows(IOException.class, () -> store.hasConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.list(scope, Kind.PROFILE, 1)),
+                () -> assertThrows(IOException.class,
+                        () -> store.save(child, new Profile("story.palette", "Teal"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(anotherAdult, Consent.ADULT_OPT_IN)),
+                () -> assertThrows(IOException.class, () -> store.delete(scope, record.id())),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(scope)),
+                () -> assertArrayEquals(restoredBytes, Files.readAllBytes(file)),
+                () -> assertEquals(3, integer(file, "SELECT count(*) FROM memory_records")),
+                () -> assertEquals(2, integer(file, "SELECT count(*) FROM memory_consent")));
+    }
+
+    @Test
+    void rejectsAnUpgradeWhileAnExistingStoreIsOpen() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var record = store.save(scope, new Episode(MARKER), SOURCE, TTL);
+        int futureVersion = MemorySchema.VERSION + 1;
+        execute(file, "PRAGMA user_version = " + futureVersion);
+
+        assertAll(
+                () -> assertThrows(IOException.class, () -> store.hasConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.list(scope, Kind.EPISODIC, 1)),
+                () -> assertThrows(IOException.class, () -> store.save(scope, new Episode("New text"), SOURCE, TTL)),
+                () -> assertThrows(IOException.class, () -> store.delete(scope, record.id())),
+                () -> assertThrows(IOException.class, () -> store.revokeConsent(scope)),
+                () -> assertThrows(IOException.class, () -> store.grantConsent(scope, Consent.ADULT_OPT_IN)),
+                () -> assertThrows(IOException.class, store::purgeExpired),
+                () -> assertEquals(futureVersion, integer(file, "PRAGMA user_version")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_records")),
+                () -> assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent")));
+    }
+
+    @Test
+    void failsClosedOnAnInvalidRecordWithoutEchoingItsContents() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.save(scope, new Episode(MARKER), SOURCE, TTL);
+        execute(file, "UPDATE memory_records SET source_id = text");
+        var failure = assertThrows(IOException.class, () -> store.list(scope, Kind.EPISODIC, 1));
+        assertFalse(failure.toString().contains(MARKER));
+        assertNull(failure.getCause());
+        execute(file, "UPDATE memory_records SET source_id = '1-1-1-1-1'");
+        assertThrows(IOException.class, () -> store.list(scope, Kind.EPISODIC, 1));
+    }
+
+    @Test
+    void refreshesTheSchemaIfAnotherConnectionInitializedTheDatabase() throws Exception {
+        var file = db();
+        createPrivateFixture(file);
+        try (var cached = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var sql = cached.createStatement()) {
+            try (var tables = sql.executeQuery("SELECT name FROM sqlite_schema")) {
+                assertFalse(tables.next());
+            }
+            open(file);
+            sql.execute("BEGIN IMMEDIATE");
+            MemorySchema.requireCompatible(sql);
+            sql.execute("COMMIT");
+        }
+    }
+
+    @Test
+    void opensConcurrentlyAndSerializesSaveAgainstRevocation() throws Exception {
+        var file = db();
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new CyclicBarrier(2);
+            var firstOpen = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return open(file);
+            });
+            var secondOpen = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return open(file);
+            });
+            var first = firstOpen.get(10, TimeUnit.SECONDS);
+            var second = secondOpen.get(10, TimeUnit.SECONDS);
+            first.grantConsent(scope, Consent.ADULT_OPT_IN);
+
+            var save = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                try {
+                    first.save(scope, new Episode(MARKER), SOURCE, TTL);
+                } catch (IllegalStateException revoked) {
+                    assertEquals("Memory consent is required for this scope", revoked.getMessage());
+                }
+                return null;
+            });
+            var revoke = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                second.revokeConsent(scope);
+                return null;
+            });
+            save.get(10, TimeUnit.SECONDS);
+            revoke.get(10, TimeUnit.SECONDS);
+            assertFalse(first.hasConsent(scope));
+            assertEquals(0, integer(file, "SELECT count(*) FROM memory_records"));
+            assertFalse(hasMarker(file));
+        }
+    }
+
+    @Test
+    void createsPrivatePosixFilesAndDoesNotRecreateARemovedDatabase() throws Exception {
+        var file = db();
+        var store = open(file);
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file));
+        }
+        Files.delete(file);
+        assertThrows(IOException.class, () -> store.hasConsent(scope));
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void rejectsAReadablePreExistingPosixFileBeforeInitializingIt() throws Exception {
+        var file = db();
+        assumeTrue(file.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        var sharedPermissions = PosixFilePermissions.fromString("rw-r--r--");
+        Files.createFile(file);
+        Files.setPosixFilePermissions(file, sharedPermissions);
+
+        assertThrows(IOException.class, () -> open(file));
+        assertEquals(0L, Files.size(file));
+        assertEquals(sharedPermissions, Files.getPosixFilePermissions(file));
+    }
+
+    @Test
+    void rejectsOperationsIfPosixPermissionsBecomeShared() throws Exception {
+        var file = db();
+        assumeTrue(file.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r-----"));
+
+        assertThrows(IOException.class, () -> store.save(scope, new Episode(MARKER), SOURCE, TTL));
+        assertEquals(0, integer(file, "SELECT count(*) FROM memory_records"));
+    }
+
+    @Test
+    void validatesContentTtlAndQueryBounds() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> new Episode(" "));
+        assertThrows(IllegalArgumentException.class, () -> new Episode("a".repeat(4097)));
+        assertThrows(IllegalArgumentException.class, () -> new Episode("a\0b"));
+        assertThrows(IllegalArgumentException.class, () -> new Episode("\ud800"));
+        assertThrows(IllegalArgumentException.class, () -> new Profile("Invalid Key", "Adventure"));
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        for (var ttl : List.of(Duration.ZERO, Duration.ofMillis(-1), Duration.ofNanos(999), Duration.ofSeconds(Long.MAX_VALUE))) {
+            assertThrows(IllegalArgumentException.class, () -> store.save(scope, new Episode(MARKER), SOURCE, ttl));
+        }
+        assertThrows(IllegalArgumentException.class, () -> store.list(scope, Kind.EPISODIC, 0));
+        assertThrows(IllegalArgumentException.class, () -> store.list(scope, Kind.EPISODIC, MemoryStore.MAX_LIST_SIZE + 1));
+        assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
+    }
+
+    private SqliteMemoryStore open(Path file) throws IOException {
+        return new SqliteMemoryStore(file, clock);
+    }
+
+    private Path db() {
+        return directory.resolve("memory.sqlite");
+    }
+
+    private boolean hasMarker(Path file) throws IOException {
+        return new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains(MARKER);
+    }
+
+    private void createPrivateFixture(Path file) throws IOException {
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } else {
+            Files.createFile(file);
+        }
+    }
+
+    private void execute(Path file, String... statements) throws Exception {
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var statement = connection.createStatement()) {
+            for (String sql : statements) {
+                statement.execute(sql);
+            }
+        }
+    }
+
+    private int integer(Path file, String sql) throws Exception {
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var statement = connection.createStatement();
+                var rows = statement.executeQuery(sql)) {
+            assertTrue(rows.next());
+            return rows.getInt(1);
+        }
+    }
+
+    private void restoreWithSchemaDamage(Path file, SchemaDamage damage) throws Exception {
+        String ddl;
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var query = connection.prepareStatement("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?")) {
+            query.setString(1, damage.table);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                ddl = rows.getString(1);
+            }
+        }
+        assertTrue(ddl.contains(damage.clause));
+        String restored = "restored_" + damage.table;
+        execute(file, "PRAGMA foreign_keys = OFF",
+                ddl.replace("CREATE TABLE " + damage.table, "CREATE TABLE " + restored)
+                        .replace(damage.clause, damage.replacement),
+                "INSERT INTO " + restored + " SELECT * FROM " + damage.table,
+                "DROP TABLE " + damage.table,
+                "ALTER TABLE " + restored + " RENAME TO " + damage.table);
+        if ("memory_records".equals(damage.table)) {
+            execute(file, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)",
+                    "CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
+        }
+        switch (damage) {
+            case PARTIAL_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX partial_profile_key ON memory_records(scope, profile_key) WHERE text = 'Teal'
+                    """);
+            case EXTRA_PARTIAL_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX global_partial_key ON memory_records(profile_key) WHERE kind = 'PROFILE'
+                    """);
+            case EXTRA_EXPRESSION_PROFILE_KEY -> execute(file, """
+                    CREATE UNIQUE INDEX global_expression_key ON memory_records(lower(profile_key))
+                    """);
+            default -> {}
+        }
+    }
+
+    private enum SchemaDamage {
+        MISSING_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER"),
+        NON_ALIAS_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER PRIMARY KEY DESC"),
+        MISSING_RECORD_KEY("memory_records", "UNIQUE (scope, id),", ""),
+        MISSING_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
+        PARTIAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", ""),
+        MISSING_CONSENT_KEY("memory_consent", "scope TEXT PRIMARY KEY", "scope TEXT NOT NULL UNIQUE"),
+        GLOBAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),",
+                "UNIQUE (scope, profile_key), UNIQUE (profile_key),"),
+        GLOBAL_REPLACING_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),",
+                "UNIQUE (scope, profile_key), UNIQUE (profile_key) ON CONFLICT REPLACE,"),
+        EXTRA_PARTIAL_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", "UNIQUE (scope, profile_key),"),
+        EXTRA_EXPRESSION_PROFILE_KEY("memory_records", "UNIQUE (scope, profile_key),", "UNIQUE (scope, profile_key),"),
+        GLOBAL_REPLACING_GRANT_TYPE("memory_consent", "granted_at INTEGER NOT NULL",
+                "granted_at INTEGER NOT NULL, UNIQUE (grant_type) ON CONFLICT REPLACE");
+
+        private final String table;
+        private final String clause;
+        private final String replacement;
+
+        SchemaDamage(String table, String clause, String replacement) {
+            this.table = table;
+            this.clause = clause;
+            this.replacement = replacement;
+        }
+    }
+
+    private static class TestClock extends Clock {
+        private Instant now = Instant.parse("2026-01-01T00:00:00Z");
+
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
+        @Override public Instant instant() { return now; }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+    }
+}
