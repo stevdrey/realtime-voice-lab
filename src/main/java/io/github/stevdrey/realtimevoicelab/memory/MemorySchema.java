@@ -10,7 +10,7 @@ import java.util.List;
 /** Schema initialization and ownership checks for the dedicated SQLite file. */
 final class MemorySchema {
     static final int APPLICATION_ID = 0x52564C4D; // RVLM
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     private MemorySchema() {}
 
@@ -21,6 +21,10 @@ final class MemorySchema {
             createConsentTable(sql);
             createRecordsTable(sql);
             finishSchema(sql);
+            addEmbeddingColumns(sql);
+        } else if (applicationId == APPLICATION_ID && version == 1) {
+            requireRecordSchema(sql);
+            addEmbeddingColumns(sql);
         }
         requireCompatible(sql);
         try (var check = sql.executeQuery("PRAGMA quick_check(1)")) {
@@ -40,6 +44,11 @@ final class MemorySchema {
                 || readInteger(sql, "PRAGMA user_version") != VERSION) {
             throw new SQLException("Unsupported memory database");
         }
+        requireRecordSchema(sql);
+        sql.executeQuery("SELECT embedding_model, embedding_dimensions, embedding FROM memory_records LIMIT 0").close();
+    }
+
+    private static void requireRecordSchema(Statement sql) throws SQLException {
         // Execute a schema-dependent query before inspecting the foreign key. A connection may have cached
         // the empty schema before another opener committed initialization.
         sql.executeQuery("""
@@ -175,6 +184,18 @@ final class MemorySchema {
                 """);
         sql.executeUpdate("CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
         sql.execute("PRAGMA application_id = " + APPLICATION_ID);
+    }
+
+    private static void addEmbeddingColumns(Statement sql) throws SQLException {
+        sql.executeUpdate("ALTER TABLE memory_records ADD COLUMN embedding_model TEXT");
+        sql.executeUpdate("ALTER TABLE memory_records ADD COLUMN embedding_dimensions INTEGER");
+        sql.executeUpdate("""
+                ALTER TABLE memory_records ADD COLUMN embedding BLOB CHECK (
+                    (embedding IS NULL AND embedding_model IS NULL AND embedding_dimensions IS NULL)
+                    OR (embedding IS NOT NULL AND embedding_model IS NOT NULL AND embedding_dimensions IS NOT NULL
+                        AND embedding_dimensions BETWEEN 1 AND 4096 AND length(embedding) = 4 * embedding_dimensions)
+                )
+                """);
         sql.execute("PRAGMA user_version = " + VERSION);
     }
 }

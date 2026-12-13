@@ -367,3 +367,18 @@ The tests use synthetic text, temporary SQLite files and an adjustable clock. Th
 Deletion tests check that a synthetic marker disappears from the current database file. The modular check loads SQLite JDBC and its native library from the same module path as the packaged app and reopens a saved record.
 
 These checks exercise local storage without a provider, credentials, audio devices or real transcripts. They do not exercise a desktop memory workflow, parental identity verification, backups or filesystem-level erasure.
+
+## RVL-028 embeddings and exact cosine search
+
+```sh
+env -u OPENAI_API_KEY ./gradlew --offline test --tests '*.memory.*'
+env -u OPENAI_API_KEY ./gradlew --offline clean build
+```
+
+All 40 focused tests passed on Temurin 27.0.1.1. The clean build passed both modular checks and 805 tests, with two optional local Laya tests skipped. The fixtures exercise migration from version 1, Float32 byte order, extreme magnitudes, invalid vectors, model and dimension mismatches, negative scores, ties across the K boundary, reopen, scope, expiry and revocation. A regression test reproduced an exception on a late write before the fix. After an embedding space change, writes to deleted or expired IDs return `false` while incompatible writes to current records still throw. A fake transport checks the [OpenAI request and response contract](https://developers.openai.com/api/reference/resources/embeddings/methods/create), malformed replies and cancellation with a full worker queue. The modular memory check now reopens and searches a synthetic vector.
+
+Use `EmbeddingWorker` with `EmbeddingProvider.Fake(dimensions)` and a `SqliteMemoryStore` for offline experiments. Submit approved text to `embed`, attach its result to the corresponding record with `put`, and call `search` with a compatible query. The caller owns the text-to-record association and must recheck scope before displaying retrieved content. Keep blocking calls and future waits off the FX thread. Close the worker on teardown. It runs one task at a time and rejects submissions beyond 16 queued tasks. Cancellation cannot undo a committed write or a request already received by a provider.
+
+Opening a compatible version 1 database upgrades it transactionally to version 2. Older builds reject the upgraded file. Existing rows stay unindexed until explicitly populated. Each record can hold one little-endian Float32 BLOB. All indexed records of the same kind in an exact scope must share the provider, model and dimensions. Use a fresh scope for a different configuration. Search checks consent and expiry before scoring every eligible vector in Java, retaining up to K matches (1–500) by descending cosine then ascending UUID text. Results are IDs and scores only. The scan holds a SQLite write transaction for expiry cleanup and can delay other writers.
+
+No live request, provider billing, retrieval quality, latency benchmark or manual desktop workflow was tested. The fake vectors are deterministic fixtures. The memory explorer and evaluation are separate issues [#62](https://github.com/stevdrey/realtime-voice-lab/issues/62) and [#63](https://github.com/stevdrey/realtime-voice-lab/issues/63).

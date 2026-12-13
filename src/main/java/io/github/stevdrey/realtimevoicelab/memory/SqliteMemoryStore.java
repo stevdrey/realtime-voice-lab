@@ -15,7 +15,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,7 +33,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.util.Objects.requireNonNull;
 
 /** Local SQLite storage. Each operation owns and closes its JDBC connection. */
-public final class SqliteMemoryStore implements MemoryStore {
+public final class SqliteMemoryStore implements MemoryStore, VectorStore {
     private static final String PURGE_EXPIRED = "DELETE FROM memory_records WHERE expires_at <= ?";
     private static final String UNAVAILABLE = "Local memory database is unavailable or invalid";
     private static final Set<PosixFilePermission> OWNER_ONLY = Set.copyOf(PosixFilePermissions.fromString("rw-------"));
@@ -160,6 +162,99 @@ public final class SqliteMemoryStore implements MemoryStore {
     }
 
     @Override
+    public boolean put(MemoryScope scope, Kind kind, UUID id, Embedding vector) throws IOException {
+        return inTransaction(Transaction.WRITE, connection -> {
+            String key = scope.storageKey();
+            long now = clock.millis();
+            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", key, now);
+            try (var check = connection.prepareStatement("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM memory_records AS indexed_record
+                        WHERE indexed_record.scope = target.scope AND indexed_record.kind = target.kind
+                            AND indexed_record.embedding IS NOT NULL
+                            AND (indexed_record.embedding_model IS NOT ? OR indexed_record.embedding_dimensions IS NOT ?)
+                    ) AS incompatible
+                    FROM memory_records AS target JOIN memory_consent USING (scope)
+                    WHERE target.scope = ? AND grant_type = ? AND target.kind = ? AND target.id = ?
+                        AND target.expires_at > ?
+                    """)) {
+                check.setString(1, vector.space().model());
+                check.setInt(2, vector.space().dimensions());
+                check.setString(3, key);
+                check.setString(4, Consent.requiredFor(scope).name());
+                check.setString(5, kind.name());
+                check.setString(6, id.toString());
+                check.setLong(7, now);
+                try (var rows = check.executeQuery()) {
+                    if (!rows.next()) {
+                        return false;
+                    }
+                    if (rows.getBoolean("incompatible")) {
+                        throw new IllegalArgumentException("Incompatible embedding spaces");
+                    }
+                }
+            }
+            return update(connection, """
+                    UPDATE memory_records SET embedding_model = ?, embedding_dimensions = ?, embedding = ?
+                    WHERE scope = ? AND kind = ? AND id = ? AND expires_at > ?
+                    AND EXISTS (SELECT 1 FROM memory_consent WHERE scope = ? AND grant_type = ?)
+                    """, vector.space().model(), vector.space().dimensions(), vector.encode(), key, kind.name(),
+                    id.toString(), now, key, Consent.requiredFor(scope).name()) == 1;
+        });
+    }
+
+    @Override
+    public List<Match> search(MemoryScope scope, Kind kind, Embedding query, int k) throws IOException {
+        if (k < 1 || k > MAX_LIST_SIZE) {
+            throw new IllegalArgumentException("Invalid vector search limit");
+        }
+        requireNonNull(query);
+        return inTransaction(Transaction.WRITE, connection -> {
+            String key = scope.storageKey();
+            long now = clock.millis();
+            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", key, now);
+            var order = Comparator.comparingDouble(Match::cosine).reversed().thenComparing(m -> m.id().toString());
+            var best = new PriorityQueue<Match>(k, order.reversed());
+            try (var statement = connection.prepareStatement("""
+                    SELECT id, embedding_model, embedding_dimensions, embedding
+                    FROM memory_records JOIN memory_consent USING (scope)
+                    WHERE scope = ? AND grant_type = ? AND kind = ? AND expires_at > ?
+                        AND (embedding IS NOT NULL OR embedding_model IS NOT NULL OR embedding_dimensions IS NOT NULL)
+                    """)) {
+                statement.setString(1, key);
+                statement.setString(2, Consent.requiredFor(scope).name());
+                statement.setString(3, kind.name());
+                statement.setLong(4, now);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new SQLException("Search interrupted");
+                        }
+                        if (!query.space().model().equals(rows.getString(2))
+                                || query.space().dimensions() != rows.getLong(3)) {
+                            throw new IllegalArgumentException("Incompatible embedding spaces");
+                        }
+                        best.add(readMatch(rows, query));
+                        if (best.size() > k) {
+                            best.remove();
+                        }
+                    }
+                }
+            }
+            return best.stream().sorted(order).toList();
+        });
+    }
+
+    private Match readMatch(ResultSet rows, Embedding query) throws SQLException {
+        try {
+            var vector = Embedding.decode(query.space(), rows.getBytes(4));
+            return new Match(readId(rows.getString(1)), query.cosine(vector));
+        } catch (RuntimeException invalid) {
+            throw new SQLException("Invalid stored embedding");
+        }
+    }
+
+    @Override
     public boolean delete(MemoryScope scope, UUID id) throws IOException {
         return inTransaction(Transaction.WRITE, connection -> update(connection, """
                 DELETE FROM memory_records WHERE scope = ? AND id = ?
@@ -263,6 +358,9 @@ public final class SqliteMemoryStore implements MemoryStore {
                 MemorySchema.requireCompatible(sql);
             }
             T result = operation.run(connection);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SQLException("Memory operation interrupted");
+            }
             sql.execute("COMMIT");
             return result;
         } catch (SQLException failure) {

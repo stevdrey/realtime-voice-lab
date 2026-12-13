@@ -30,7 +30,14 @@ public final class ModularMemoryCheck {
             store.grantConsent(scope, Consent.ADULT_OPT_IN);
             var saved = store.save(scope, new Semantic("The paper fox lights the lantern"),
                     new Provenance(Origin.OPERATOR_AUTHORED, UUID.randomUUID()), Duration.ofMinutes(1));
+            var vector = new EmbeddingProvider.Fake(8).embed(saved.content().text());
+            if (!store.put(scope, Kind.SEMANTIC, saved.id(), vector)) {
+                throw new AssertionError("Failed to attach a synthetic embedding");
+            }
             var reopened = new SqliteMemoryStore(file, clock);
+            if (!reopened.search(scope, Kind.SEMANTIC, vector, 1).getFirst().id().equals(saved.id())) {
+                throw new AssertionError("Failed to find the saved vector on the module path");
+            }
             if (!reopened.list(scope, Kind.SEMANTIC, 1).equals(List.of(saved))) {
                 throw new AssertionError("The application module must reopen and read a saved memory");
             }

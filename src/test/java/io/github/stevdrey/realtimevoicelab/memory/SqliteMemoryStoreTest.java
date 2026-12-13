@@ -11,6 +11,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,6 +48,112 @@ final class SqliteMemoryStoreTest {
     private final TestClock clock = new TestClock();
     private final MemoryScope scope = new MemoryScope(UUID.randomUUID(), RoleDefinition.ENGLISH_COACH,
             Optional.of(UUID.randomUUID()), Audience.ADULT);
+
+    @Test
+    void migratesVersionOneWithoutReembeddingOrLosingTextAndRunsOfflineInBackground() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var saved = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        execute(db(), "ALTER TABLE memory_records DROP COLUMN embedding",
+                "ALTER TABLE memory_records DROP COLUMN embedding_dimensions",
+                "ALTER TABLE memory_records DROP COLUMN embedding_model", "PRAGMA user_version = 1");
+        var migrated = open(db());
+        assertEquals(List.of(saved), migrated.list(scope, Kind.SEMANTIC, 1));
+        var fake = new EmbeddingProvider.Fake(12);
+        try (var worker = new EmbeddingWorker(fake, migrated)) {
+            var vector = worker.embed(MARKER).get(3, TimeUnit.SECONDS);
+            assertArrayEquals(fake.embed(MARKER).encode(), vector.encode());
+            assertTrue(worker.search(scope, Kind.SEMANTIC, vector, 1).get(3, TimeUnit.SECONDS).isEmpty());
+            assertTrue(worker.put(scope, Kind.SEMANTIC, saved.id(), vector).get(3, TimeUnit.SECONDS));
+            assertEquals(48, integer(db(), "SELECT length(embedding) FROM memory_records"));
+            assertEquals(saved.id(), worker.search(scope, Kind.SEMANTIC, vector, 1)
+                    .get(3, TimeUnit.SECONDS).getFirst().id());
+        }
+        assertEquals(1, open(db()).search(scope, Kind.SEMANTIC, fake.embed(MARKER), 1).size());
+    }
+
+    @Test
+    void exactCosineOrdersTiesBeforeTruncationAndRejectsMixedOrCorruptVectors() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var space = new Embedding.Space("test", 2);
+        var query = new Embedding(space, 1, 0);
+        var tied = new ArrayList<UUID>();
+        for (int scale : new int[]{1, 2, 3, -1}) {
+            var saved = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+            assertTrue(store.put(scope, Kind.SEMANTIC, saved.id(), new Embedding(space, scale, 0)));
+            if (scale > 0) {
+                tied.add(saved.id());
+            }
+        }
+        var middle = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, middle.id(), new Embedding(space, 3, 4)));
+        var reopened = open(db());
+        assertEquals(tied.stream().sorted(Comparator.comparing(UUID::toString)).limit(2).toList(),
+                reopened.search(scope, Kind.SEMANTIC, query, 2).stream().map(VectorStore.Match::id).toList());
+        assertEquals(List.of(1.0, 1.0, 1.0, 0.6, -1.0), reopened.search(scope, Kind.SEMANTIC, query, 10)
+                .stream().map(VectorStore.Match::cosine).toList());
+        for (var other : List.of(new Embedding(new Embedding.Space("test", 1), 1),
+                new Embedding(new Embedding.Space("another", 2), 1, 0))) {
+            assertThrows(IllegalArgumentException.class, () -> store.search(scope, Kind.SEMANTIC, other, 1));
+            assertThrows(IllegalArgumentException.class, () -> store.put(scope, Kind.SEMANTIC, middle.id(), other));
+        }
+        assertThrows(IllegalArgumentException.class, () -> store.search(scope, Kind.SEMANTIC, query, 0));
+        assertThrows(IllegalArgumentException.class, () -> store.search(scope, Kind.SEMANTIC, query, 501));
+        execute(db(), "UPDATE memory_records SET embedding = zeroblob(8)");
+        assertThrows(IOException.class, () -> store.search(scope, Kind.SEMANTIC, query, 1));
+    }
+
+    @Test
+    void lateWritesAfterSpaceChangeIgnoreDeletedAndExpiredTargets() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var oldVector = new EmbeddingProvider.Fake(4).embed(MARKER);
+        var deleted = store.save(scope, new Semantic("Moon"), SOURCE, TTL);
+        var expired = store.save(scope, new Semantic("Star"), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, deleted.id(), oldVector));
+        assertTrue(store.put(scope, Kind.SEMANTIC, expired.id(), oldVector));
+        assertTrue(store.delete(scope, deleted.id()));
+        clock.advance(TTL);
+
+        var current = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
+        var newVector = new EmbeddingProvider.Fake(8).embed("Sun");
+        assertTrue(store.put(scope, Kind.SEMANTIC, current.id(), newVector));
+        assertFalse(store.put(scope, Kind.SEMANTIC, deleted.id(), oldVector));
+        assertFalse(store.put(scope, Kind.SEMANTIC, expired.id(), oldVector));
+        assertThrows(IllegalArgumentException.class, () -> store.put(scope, Kind.SEMANTIC, current.id(), oldVector));
+        assertEquals(List.of(current.id()), store.search(scope, Kind.SEMANTIC, newVector, 10)
+                .stream().map(VectorStore.Match::id).toList());
+    }
+
+    @Test
+    void filtersBeforeRankingAndCannotRestoreDeletedExpiredOrRevokedVectors() throws Exception {
+        var store = open(db());
+        var other = new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(other, Consent.ADULT_OPT_IN);
+        var vector = new EmbeddingProvider.Fake(4).embed(MARKER);
+        var saved = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        assertFalse(store.put(other, Kind.SEMANTIC, saved.id(), vector));
+        assertFalse(store.put(scope, Kind.EPISODIC, saved.id(), vector));
+        assertTrue(store.put(scope, Kind.SEMANTIC, saved.id(), vector));
+        assertTrue(store.search(other, Kind.SEMANTIC, vector, 1).isEmpty());
+        assertTrue(store.search(scope, Kind.EPISODIC, vector, 1).isEmpty());
+        clock.advance(TTL);
+        assertTrue(store.search(scope, Kind.SEMANTIC, vector, 1).isEmpty());
+        clock.advance(TTL.negated());
+        assertFalse(store.put(scope, Kind.SEMANTIC, saved.id(), vector));
+        var deleted = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, deleted.id(), vector));
+        assertTrue(store.delete(scope, deleted.id()));
+        assertTrue(store.search(scope, Kind.SEMANTIC, vector, 1).isEmpty());
+        var revoked = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, revoked.id(), vector));
+        store.revokeConsent(scope);
+        assertFalse(store.put(scope, Kind.SEMANTIC, revoked.id(), vector));
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        assertTrue(store.search(scope, Kind.SEMANTIC, vector, 1).isEmpty());
+    }
 
     @Test
     void migratesAnEmptyFileAndReopensAllDurableKindsWithProvenance() throws Exception {
