@@ -64,6 +64,9 @@ public final class EmbeddingWorker implements AutoCloseable {
 
     @Override
     public synchronized void close() {
+        // Interrupting the active task can free the worker immediately. Detach queued work first.
+        // All detached futures are still in pending and must also be cancelled.
+        executor.getQueue().clear();
         for (var task : List.copyOf(pending)) {
             task.cancel(true);
         }

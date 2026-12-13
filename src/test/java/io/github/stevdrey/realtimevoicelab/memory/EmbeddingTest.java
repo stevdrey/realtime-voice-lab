@@ -6,11 +6,15 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -90,34 +94,34 @@ final class EmbeddingTest {
     }
 
     @Test
-    void closeInterruptsActiveWorkAndCancelsBoundedQueue(@TempDir Path directory) throws Exception {
+    void closeInterruptsActiveRequestWithoutSendingQueuedText(@TempDir Path directory) throws Exception {
         var started = new CountDownLatch(1);
-        var stopped = new CountDownLatch(1);
+        var requests = new AtomicInteger();
         var thread = new AtomicReference<Thread>();
         var provider = new OpenAiEmbeddingProvider(MODEL, 2, request -> {
+            if (requests.incrementAndGet() > 1) {
+                return reply(200, RESPONSE);
+            }
             thread.set(Thread.currentThread());
             started.countDown();
-            try {
-                new CountDownLatch(1).await();
-                throw new AssertionError();
-            } finally {
-                stopped.countDown();
-            }
+            new CountDownLatch(1).await();
+            throw new AssertionError();
         });
         var store = new SqliteMemoryStore(directory.resolve("test.sqlite"), Clock.systemUTC());
         try (var worker = new EmbeddingWorker(provider, store)) {
             var first = worker.embed("moon");
             assertTrue(started.await(3, TimeUnit.SECONDS));
             assertNotSame(Thread.currentThread(), thread.get());
-            var second = worker.embed("star");
-            for (int i = 1; i < 16; i++) {
-                worker.embed("sky");
+            var queued = new ArrayList<Future<Embedding>>();
+            for (int i = 0; i < 16; i++) {
+                queued.add(worker.embed("sky"));
             }
             assertThrows(RejectedExecutionException.class, () -> worker.embed("overflow"));
             worker.close();
             assertTrue(first.isCancelled());
-            assertTrue(second.isCancelled());
-            assertTrue(stopped.await(3, TimeUnit.SECONDS));
+            assertTrue(queued.stream().allMatch(Future::isCancelled));
+            assertTrue(thread.get().join(Duration.ofSeconds(3)));
+            assertEquals(1, requests.get());
             assertThrows(RejectedExecutionException.class, () -> worker.embed("late"));
         }
     }
