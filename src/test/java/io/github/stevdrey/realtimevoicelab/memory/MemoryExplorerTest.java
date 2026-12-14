@@ -81,9 +81,12 @@ class MemoryExplorerTest {
         var explorer = new MemoryExplorer(directory, scope);
         explorer.enable(Consent.ADULT_OPT_IN);
         var saved = explorer.add(new Profile("language", "Italian"));
-        assertThrows(IOException.class, () -> explorer.add(new Profile("language", "French")));
+        var conflict = assertThrows(MemoryStore.DuplicateProfileKeyException.class,
+                () -> explorer.add(new Profile("language", "French")));
+        assertEquals(saved.id(), conflict.existingId());
+        assertEquals(List.of(saved), explorer.browse(Kind.PROFILE, 5, 0));
         assertTrue(explorer.edit(Kind.PROFILE, saved.id(), "Spanish"));
-        assertFalse(explorer.edit(Kind.PROFILE, saved.id(), "French"));
+        assertFalse(explorer.edit(Kind.PROFILE, conflict.existingId(), "French"));
         assertFalse(explorer.delete(saved.id()));
         assertFalse(open().put(scope, Kind.PROFILE, saved.id(), query));
         assertTrue(explorer.search(Kind.PROFILE, "Italian").isEmpty());

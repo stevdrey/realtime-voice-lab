@@ -1,9 +1,11 @@
 package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -11,6 +13,8 @@ import java.util.Base64;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -27,7 +31,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.stevdrey.realtimevoicelab.audio.FakeMicrophone;
 import io.github.stevdrey.realtimevoicelab.audio.FakeSpeaker;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryExplorer;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryScope;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryStore;
+import io.github.stevdrey.realtimevoicelab.memory.SqliteMemoryStore;
 import io.github.stevdrey.realtimevoicelab.realtime.FakeTransport;
+import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.SettingsView;
 import io.github.stevdrey.realtimevoicelab.realtime.RealtimeSession.TranscriptionModel;
@@ -372,6 +382,125 @@ class RealtimeVoiceLabAppTest {
         } finally {
             onFxThread(() -> { stage.close(); return null; });
         }
+    }
+
+    @Test
+    void memoryExplorerShowsLongChildNotesIntactUntilExplicitlyShortened(@TempDir Path directory) throws Exception {
+        var scope = firstMemoryScope(RoleDefinition.COMIC_CREATOR_COACH, MemoryScope.Audience.CHILD);
+        var store = new SqliteMemoryStore(directory.resolve("memory.db"), Clock.systemUTC());
+        store.grantConsent(scope, MemoryStore.Consent.PARENTAL_OPT_IN);
+        var original = "Moon ".repeat(48) + "🌙 and stars";
+        var saved = store.save(scope, new MemoryRecord.Semantic(original),
+                new MemoryRecord.Provenance(MemoryRecord.Origin.OPERATOR_REVIEWED, UUID.randomUUID()), Duration.ofDays(1));
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport());
+                var settings = openSettings(stage);
+                this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
+                ((Button) settings.lookup("#apply-settings")).fire();
+                memoryButton(stage, "button").fire();
+                memoryButton(stage, "open").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            onFxThread(() -> {
+                ((ListView<?>) stage.getScene().lookup("#memory-results")).getSelectionModel().selectFirst();
+                assertEquals(original, memoryEditor(stage).getText());
+                assertTrue(memoryButton(stage, "save").isDisabled());
+                assertTrue(stage.getScene().lookup("#memory-length-warning").isVisible());
+                memoryEditor(stage).deleteText(0, 1);
+                assertTrue(memoryButton(stage, "save").isDisabled());
+                return null;
+            });
+            assertEquals(List.of(saved), store.list(scope, MemoryRecord.Kind.SEMANTIC, 1));
+            onFxThread(() -> {
+                memoryEditor(stage).setText("A dragon flies to the moon");
+                assertFalse(stage.getScene().lookup("#memory-length-warning").isVisible());
+                assertFalse(memoryButton(stage, "save").isDisabled());
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            var revised = store.list(scope, MemoryRecord.Kind.SEMANTIC, 1).getFirst();
+            assertEquals("A dragon flies to the moon", revised.content().text());
+            assertEquals(saved.expiresAt(), revised.expiresAt());
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void memoryExplorerKeepsDraftOnDuplicatePreference(boolean editExisting, @TempDir Path directory) throws Exception {
+        var scope = firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT);
+        var explorer = new MemoryExplorer(directory, scope);
+        explorer.enable(MemoryStore.Consent.ADULT_OPT_IN);
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport());
+                memoryButton(stage, "button").fire();
+                memoryButton(stage, "open").fire();
+                return null;
+            });
+            awaitMemory(stage, "No notes");
+            onFxThread(() -> {
+                this.<MemoryRecord.Kind>combo(stage, "#memory-kind").setValue(MemoryRecord.Kind.PROFILE);
+                return null;
+            });
+            awaitMemory(stage, "No notes");
+            // Another writer takes the key after the explorer has loaded its list.
+            var original = explorer.add(new MemoryRecord.Profile("story.style", "Ink"));
+            onFxThread(() -> {
+                memoryEditor(stage).setText("Watercolor");
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "This preference key");
+            assertEquals(List.of(original), explorer.browse(MemoryRecord.Kind.PROFILE, 5, 0));
+            onFxThread(() -> {
+                var key = this.<String>combo(stage, "#memory-key");
+                assertFalse(key.isDisabled());
+                assertEquals("story.style", key.getValue());
+                assertEquals("Watercolor", memoryEditor(stage).getText());
+                assertEquals("Edit existing…", memoryButton(stage, "save").getText());
+                memoryButton(stage, "save").fire();
+                assertEquals("Replace preference", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "cancel").fire();
+                if (!editExisting) {
+                    key.setValue("story.palette");
+                    assertEquals("Add…", memoryButton(stage, "save").getText());
+                }
+                assertEquals("Watercolor", memoryEditor(stage).getText());
+                memoryButton(stage, "save").fire();
+                assertEquals(editExisting ? "Replace preference" : "Save note", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            assertEquals(editExisting ? "story.palette" : "language",
+                    onFxThread(() -> combo(stage, "#memory-key").getValue()));
+            var notes = explorer.browse(MemoryRecord.Kind.PROFILE, 5, 0);
+            assertEquals(editExisting ? 1 : 2, notes.size());
+            assertEquals(new MemoryRecord.Profile(editExisting ? "story.style" : "story.palette", "Watercolor"),
+                    notes.getFirst().content());
+            if (editExisting) {
+                assertEquals(original.expiresAt(), notes.getFirst().expiresAt());
+            } else {
+                assertEquals(original, notes.getLast());
+            }
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    private MemoryScope firstMemoryScope(RoleDefinition role, MemoryScope.Audience audience) {
+        var profile = UUID.nameUUIDFromBytes("rvl:memory:profile:0".getBytes(StandardCharsets.UTF_8));
+        return new MemoryScope(profile, role, Optional.empty(), audience);
     }
 
     @Test

@@ -124,6 +124,9 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore, Memory
                 // A profile key holds one value per scope. Without a grant the scope has no rows to replace.
                 update(connection, "DELETE FROM memory_records WHERE scope = ? AND profile_key = ?",
                         key, profileKey);
+            } else if (profileKey != null) {
+                // BEGIN IMMEDIATE keeps the key stable between this check and the create-only insert.
+                requireUnusedKey(connection, scope, profileKey, created);
             }
             // A single write checks the grant and inserts. A concurrent revoke either wins first or cascades.
             int inserted = update(connection, """
@@ -145,6 +148,24 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore, Memory
         return vector == null
                 ? inTransaction(Transaction.WRITE, connection -> save.run(connection, scope.storageKey(), clock.millis()))
                 : withVectorSnapshot(scope, save);
+    }
+
+    private void requireUnusedKey(Connection connection, MemoryScope scope, String profileKey, long now)
+            throws SQLException, DuplicateProfileKeyException {
+        try (var query = connection.prepareStatement("""
+                SELECT id FROM memory_records JOIN memory_consent USING (scope)
+                WHERE scope = ? AND grant_type = ? AND kind = 'PROFILE' AND profile_key = ? AND expires_at > ?
+                """)) {
+            query.setString(1, scope.storageKey());
+            query.setString(2, Consent.requiredFor(scope).name());
+            query.setString(3, profileKey);
+            query.setLong(4, now);
+            try (var rows = query.executeQuery()) {
+                if (rows.next()) {
+                    throw new DuplicateProfileKeyException(readId(rows.getString(1)));
+                }
+            }
+        }
     }
 
     @Override

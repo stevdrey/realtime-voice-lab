@@ -18,8 +18,10 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Semantic;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryScope;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryScope.Audience;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.DuplicateProfileKeyException;
 import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
+import javafx.beans.binding.Bindings;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
@@ -43,6 +45,7 @@ final class MemoryExplorerController {
     private final boolean child;
     private final Runnable onClose;
     private MemoryExplorer explorer;
+    private UUID conflictingPreference;
     private int offset;
     private Runnable confirmationAction;
     private Task<?> pending;
@@ -60,6 +63,7 @@ final class MemoryExplorerController {
     @FXML private TextArea editor;
     @FXML private ListView<Row> results;
     @FXML private Label source;
+    @FXML private Label lengthWarning;
     @FXML private Label searchHelp;
     @FXML private Label feedback;
     @FXML private HBox confirmation;
@@ -91,7 +95,7 @@ final class MemoryExplorerController {
         for (var box : List.of(profile, project, kind, profileKey)) {
             box.getSelectionModel().selectFirst();
         }
-        for (var node : List.of(notes, consentButton, confirmation, profileKey)) {
+        for (var node : List.of(notes, consentButton, confirmation, profileKey, lengthWarning)) {
             node.managedProperty().bind(node.visibleProperty());
         }
         confirmation.setVisible(false);
@@ -102,9 +106,15 @@ final class MemoryExplorerController {
         profile.setOnAction(event -> resetScope());
         project.setOnAction(event -> resetScope());
         kind.setOnAction(event -> browse());
+        profileKey.valueProperty().addListener((observable, old, key) -> clearConflict());
         query.setTextFormatter(TextInputLimit.formatter(4096));
-        editor.setTextFormatter(TextInputLimit.formatter(child ? Storyboard.MAX_TEXT_CHARS : MemoryRecord.MAX_TEXT_LENGTH));
-        editor.textProperty().addListener((observable, old, text) -> saveButton.setDisable(text.isBlank()));
+        // The child review limit applies to writes. Existing notes can use the full storage limit.
+        editor.setTextFormatter(TextInputLimit.formatter(MemoryRecord.MAX_TEXT_LENGTH));
+        lengthWarning.setText("Shorten this note to " + Storyboard.MAX_TEXT_CHARS + " characters or fewer to save.");
+        lengthWarning.visibleProperty().bind(editor.lengthProperty().greaterThan(
+                child ? Storyboard.MAX_TEXT_CHARS : MemoryRecord.MAX_TEXT_LENGTH));
+        saveButton.disableProperty().bind(lengthWarning.visibleProperty().or(
+                Bindings.createBooleanBinding(() -> editor.getText().isBlank(), editor.textProperty())));
         results.getSelectionModel().selectedItemProperty().addListener((observable, old, row) -> inspect(row));
         results.setCellFactory(list -> new ListCell<>() {
             @Override protected void updateItem(Row row, boolean empty) {
@@ -222,6 +232,7 @@ final class MemoryExplorerController {
             previous.setDisable(start == 0);
             next.setDisable(records.size() <= PAGE);
             results.getItems().setAll(records.stream().limit(PAGE).map(record -> new Row(record, "")).toList());
+            suggestProfileKey();
             feedback.setText(records.isEmpty() ? "No notes here. Write a note and choose Add."
                     : "Select a note to inspect or edit it.");
         });
@@ -241,26 +252,43 @@ final class MemoryExplorerController {
             query.setText(text);
             results.getItems().setAll(hits.stream().map(hit ->
                     new Row(hit.record(), String.format(Locale.ROOT, "%.3f  ", hit.cosine()))).toList());
+            suggestProfileKey();
             feedback.setText(hits.isEmpty() ? "No matches within the search limits." : "Ranked by local word overlap.");
         });
     }
 
+    private void suggestProfileKey() {
+        // Results can be filtered or stale. The store checks uniqueness again under the write lock.
+        var keys = MemoryExplorer.PROFILE_KEYS;
+        profileKey.setValue(keys.stream().filter(key -> results.getItems().stream().noneMatch(row ->
+                row.record().content() instanceof Profile saved && saved.key().equals(key)))
+                .findFirst().orElse(keys.getFirst()));
+    }
+
     private void inspect(Row row) {
+        clearConflict();
         var record = row == null ? null : row.record();
         profileKey.setVisible(kind.getValue() == Kind.PROFILE);
         profileKey.setDisable(record != null);
         if (record != null && record.content() instanceof Profile preference) {
             profileKey.setValue(preference.key());
         } else {
-            profileKey.getSelectionModel().selectFirst();
+            suggestProfileKey();
         }
         source.setText(record == null ? "New note · " + (child ? "240" : "4,096") + " characters maximum"
                 : record.provenance().origin() + " · Source " + record.provenance().sourceId()
                 + "\nCreated " + record.createdAt() + " · Expires " + record.expiresAt());
         editor.setText(record == null ? "" : record.content().text());
         saveButton.setText(record == null ? "Add…" : "Save edit…");
-        saveButton.setDisable(editor.getText().isBlank());
         deleteButton.setDisable(record == null);
+    }
+
+    private void clearConflict() {
+        if (conflictingPreference != null) {
+            conflictingPreference = null;
+            saveButton.setText("Add…");
+            feedback.setText("");
+        }
     }
 
     @FXML
@@ -277,18 +305,24 @@ final class MemoryExplorerController {
         var text = editor.getText();
         var type = kind.getValue();
         var key = profileKey.getValue();
-        ask("I reviewed this fictional note. It contains no personal details, secrets or transcripts.",
-                child ? "Save as parent" : "Save note", () -> write(() -> {
-                    if (row != null) {
-                        return current.edit(type, row.record().id(), text);
-                    }
-                    current.add(switch (type) {
-                        case SEMANTIC -> new Semantic(text);
-                        case EPISODIC -> new Episode(text);
-                        case PROFILE -> new Profile(key, text);
-                    });
-                    return true;
-                }));
+        var target = row == null ? conflictingPreference : row.record().id();
+        var review = "I reviewed this fictional note. It contains no personal details, secrets or transcripts.";
+        var action = child ? "Save as parent" : "Save note";
+        if (conflictingPreference != null) {
+            review = "Replace the saved value for " + key + "? " + review;
+            action = "Replace preference";
+        }
+        ask(review, action, () -> write(() -> {
+            if (target != null) {
+                return current.edit(type, target, text);
+            }
+            current.add(switch (type) {
+                case SEMANTIC -> new Semantic(text);
+                case EPISODIC -> new Episode(text);
+                case PROFILE -> new Profile(key, text);
+            });
+            return true;
+        }));
     }
 
     @FXML
@@ -355,7 +389,12 @@ final class MemoryExplorerController {
         });
         task.setOnFailed(event -> {
             if (finish(task)) {
-                if (task.getException() instanceof IllegalArgumentException) {
+                if (task.getException() instanceof DuplicateProfileKeyException conflict) {
+                    conflictingPreference = conflict.existingId();
+                    saveButton.setText("Edit existing…");
+                    feedback.setText("This preference key is in use. Choose another key or edit the existing preference.");
+                    profileKey.requestFocus();
+                } else if (task.getException() instanceof IllegalArgumentException) {
                     feedback.setText("Use fictional words without personal details. Search requires the local word index.");
                 } else {
                     resetScope();

@@ -45,6 +45,8 @@
                         <ComboBox fx:id="profileKey" id="memory-key" accessibleText="Preference key"/>
                         <TextArea fx:id="editor" id="memory-editor" promptText="Write a fictional note" accessibleText="Note text"
                                   wrapText="true" prefRowCount="3" prefColumnCount="18" VBox.vgrow="ALWAYS"/>
+                        <Label fx:id="lengthWarning" id="memory-length-warning" styleClass="settings-error"
+                               wrapText="true" minHeight="-Infinity"/>
                         <HBox styleClass="theme-actions">
                             <Button id="memory-new" text="New" onAction="#newNote" styleClass="text-action"/>
                             <Button fx:id="saveButton" id="memory-save" onAction="#save" styleClass="text-action"/>
