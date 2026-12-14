@@ -394,4 +394,22 @@ Use `EmbeddingWorker` with `EmbeddingProvider.Fake(dimensions)` and a `SqliteMem
 
 Opening a compatible version 1 database upgrades it transactionally to version 2. Older builds reject the upgraded file. Existing rows stay unindexed until explicitly populated. Each record can hold one little-endian Float32 BLOB. All indexed records of the same kind in an exact scope must share the provider, model and dimensions. `put` can replace the vector of the only indexed record with one from another configuration. Otherwise, use a fresh scope. Search checks consent and expiry before scoring every eligible vector in Java, retaining up to K matches (1–500) by descending cosine then ascending UUID text. Results are IDs and scores only. The scan holds a SQLite write transaction for expiry cleanup and can delay other writers.
 
-No live request, provider billing, retrieval quality, latency benchmark or manual desktop workflow was tested. The fake vectors are deterministic fixtures. The memory explorer and evaluation are separate issues [#62](https://github.com/stevdrey/realtime-voice-lab/issues/62) and [#63](https://github.com/stevdrey/realtime-voice-lab/issues/63).
+No live request, provider billing, retrieval quality, latency benchmark or manual desktop workflow was tested. The fake vectors are deterministic fixtures. See the [explorer checks](#rvl-029-memory-explorer) below and [evaluation issue #63](https://github.com/stevdrey/realtime-voice-lab/issues/63).
+
+## RVL-029 memory explorer
+
+```sh
+env -u OPENAI_API_KEY -u RVL_COMIC_LAYA_MODEL_DIR ./gradlew --offline test --tests '*memory.*' --tests '*RealtimeVoiceLabAppTest.memoryExplorer*'
+env -u OPENAI_API_KEY -u RVL_COMIC_LAYA_MODEL_DIR ./gradlew --offline clean build
+env -u OPENAI_API_KEY RVL_COMIC_LAYA_VERIFY_DIR="$PWD/.rvl-models/laya" \
+  ./gradlew --offline test -PcomicLayaUiCheck --tests '*ComicPrivacyTest' \
+  --tests '*RealtimeVoiceLabAppTest.showsFilteredComicTextWithTheLocalLayaModel' --tests '*MemoryExplorerTest' --tests '*RealtimeVoiceLabAppTest.memoryExplorer*'
+```
+
+On Linux with Temurin 27.0.1.1, 69 focused tests passed. The clean build passed both modular checks and 834 tests, with two optional Laya tests skipped. The last command used the pinned local Laya bundle and passed 58 tests, including both skipped cases. The fixtures use temporary databases, synthetic text, fake transport and headless JavaFX.
+
+- **Retrieval.** A better-scoring row outside each scope dimension must never displace the authorized result. The tests cover an inclusive cosine boundary, unindexed rows, multibyte text and preference keys, whole-record budget skips, source and expiry preservation, rollback on failed indexing, stale IDs, deletion and revocation.
+- **Desktop.** Open the explorer while disconnected, grant consent, add a synthetic note containing a tool instruction and search for a word in it. Selecting the result must show its text and source without changing the composer, conversation or role instructions. The fake connection setup must omit the note. Editing and switching projects must clear the old results and undo history. A separate test closes during a pending read with SQLite locked and reopens a different profile.
+- **Child scope.** In Comic Creator, cancel parent access and verify that no database is created. Confirm parent access, verify memory is still off and grant parental consent. A synthetic email must be rejected. Add a fictional note, cancel deletion, confirm deletion and revoke consent.
+
+Headless snapshots were inspected at 1100 × 720 and 760 × 520. A clipped scope selector was fixed and the initial viewport and focus are checked by the desktop test. Native desktop scaling, use with children, identity checks, retrieval quality and provider behavior were not evaluated. The explorer always uses local word vectors and rules-only child screening, including when the optional Laya model is configured for the story guide.

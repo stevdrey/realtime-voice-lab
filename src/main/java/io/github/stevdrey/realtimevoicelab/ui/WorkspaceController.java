@@ -102,6 +102,7 @@ public final class WorkspaceController {
     private final RealtimeSession session;
     private final ThemeProfileStore themeProfiles;
     private final StoryProjectStore storyProjects;
+    private final Path memoryDirectory;
     private final Function<Window, Path> pdfDestination;
     private final WorkspaceTheme theme;
     private final UiMutationHistory layoutHistory;
@@ -121,6 +122,7 @@ public final class WorkspaceController {
     private boolean disposed;
     private WorkspaceLayout layout;
     private List<AuditEntry> renderedLayoutAudit = List.of();
+    private MemoryExplorerController memoryDialog;
     private SessionSettingsController settingsDialog;
     private RealtimeSession.State settingsDialogState;
     private boolean restoreSettingsFocus;
@@ -145,6 +147,7 @@ public final class WorkspaceController {
     @FXML private Label turnCountWidget;
     @FXML private Label inputTranscriptionWidget;
     @FXML private SplitPane mainPanels;
+    @FXML private Button memoryButton;
     @FXML private Button themeButton;
     @FXML private ThemeProfilesController themeProfilesController;
 
@@ -233,7 +236,8 @@ public final class WorkspaceController {
 
     WorkspaceController(RealtimeTransport transport, MicrophoneCapture microphone, SpeakerPlayback speaker,
                         ThemeProfileStore themeProfiles, WorkspaceTheme theme, StoryProjectStore storyProjects,
-                        Function<Window, Path> pdfDestination) {
+                        Function<Window, Path> pdfDestination, Path memoryDirectory) {
+        this.memoryDirectory = memoryDirectory;
         this.themeProfiles = themeProfiles;
         this.theme = theme;
         this.storyProjects = storyProjects;
@@ -310,6 +314,8 @@ public final class WorkspaceController {
         // Disabled buttons do not receive hover events, so the wrapper shows the same tooltip while disabled.
         settingsButton.setTooltip(settingsTooltip);
         Tooltip.install(settingsControl, settingsTooltip);
+        memoryButton.setTooltip(new Tooltip("Explore local memory while disconnected"));
+        memoryButton.setOnAction(event -> showMemory());
         settingsButton.setOnAction(event -> showSettings());
         installMicControls();
         themeProfilesController.attach(themeButton, root, sceneRoot, themeProfiles, theme, session,
@@ -474,6 +480,39 @@ public final class WorkspaceController {
         var origin = entry.origin() == Origin.TOOL ? "Tool" : "Operator";
         var outcome = entry.status().name().toLowerCase(Locale.ROOT).replace('_', ' ');
         return origin + " · " + action + widget + " · " + outcome + " (rev. " + entry.version() + ")";
+    }
+
+    private void showMemory() {
+        var workspace = session.workspace();
+        if (disposed || memoryButton.isDisabled() || !canExplore(workspace)) {
+            return;
+        }
+        var controller = new MemoryExplorerController(memoryDirectory, workspace.settings().values().role(), () -> {
+            memoryDialog = null;
+            settingsOverlay.setVisible(false);
+            settingsOverlay.getChildren().clear();
+            root.setDisable(false);
+            memoryButton.requestFocus();
+        });
+        var loader = new FXMLLoader(getClass().getResource("memory-explorer.fxml"));
+        loader.setController(controller);
+        try {
+            Node dialog = loader.load();
+            settingsOverlay.getChildren().setAll(dialog);
+        } catch (IOException error) {
+            throw new IllegalStateException("Memory explorer could not be loaded", error);
+        }
+        memoryDialog = controller;
+        settingsOverlay.setVisible(true);
+        root.setDisable(true);
+        controller.requestFocus();
+    }
+
+    private boolean canExplore(RealtimeSession.Workspace workspace) {
+        return workspace.settings().canEdit() && switch (workspace.status().state()) {
+            case DISCONNECTED, ERROR -> true;
+            default -> false;
+        };
     }
 
     private void showSettings() {
@@ -685,6 +724,9 @@ public final class WorkspaceController {
         disposed = true;
         elapsedTimer.stop();
         closeSettings();
+        if (memoryDialog != null) {
+            memoryDialog.dispose();
+        }
         if (themeProfilesController != null) {
             themeProfilesController.dispose();
         }
@@ -745,6 +787,7 @@ public final class WorkspaceController {
             composer.clear();
         }
         boolean disconnected = state == RealtimeSession.State.DISCONNECTED || state == RealtimeSession.State.ERROR;
+        memoryButton.setDisable(!canExplore(workspace));
         renderedState = state;
         sessionStatus.setText(switch (state) {
             case DISCONNECTED -> "Disconnected";

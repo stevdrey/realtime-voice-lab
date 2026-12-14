@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<VBox fx:id="dialog" id="memory-dialog" xmlns="http://javafx.com/javafx/27" xmlns:fx="http://javafx.com/fxml/1"
+      styleClass="theme-dialog, settings-dialog" maxWidth="710" minHeight="0">
+    <HBox alignment="CENTER_LEFT" styleClass="theme-actions">
+        <Label text="Memory explorer" styleClass="dialog-title"/>
+        <Label fx:id="roleLabel" id="memory-role" styleClass="panel-title"/>
+        <Region HBox.hgrow="ALWAYS"/>
+        <Button fx:id="closeButton" id="memory-close" text="Close" onAction="#close" styleClass="text-action"/>
+    </HBox>
+    <ScrollPane id="memory-scroll" fitToWidth="true" prefViewportHeight="116" minHeight="0" VBox.vgrow="ALWAYS">
+        <VBox fx:id="fields" styleClass="theme-fields">
+            <Label text="Notes expire after 30 days. This computer stores them as readable text. Use fiction only. Leave out names, contact details, secrets and transcripts."
+                   wrapText="true" styleClass="caption"/>
+            <HBox styleClass="theme-actions" alignment="CENTER_LEFT">
+                <ComboBox fx:id="profile" id="memory-profile" accessibleText="Local profile"/>
+                <ComboBox fx:id="project" id="memory-project" accessibleText="Local project"/>
+                <Button fx:id="openButton" id="memory-open" onAction="#open" styleClass="text-action"/>
+                <Region HBox.hgrow="ALWAYS"/>
+                <Button fx:id="consentButton" id="memory-consent" onAction="#consent" styleClass="text-action"/>
+            </HBox>
+            <VBox fx:id="notes" styleClass="theme-fields">
+                <HBox styleClass="theme-actions" alignment="CENTER_LEFT">
+                    <ComboBox fx:id="kind" id="memory-kind" accessibleText="Memory kind"/>
+                    <TextField fx:id="query" id="memory-query" promptText="Search by word" accessibleText="Search by word"
+                               HBox.hgrow="ALWAYS" onAction="#search"/>
+                    <Button id="memory-search" text="Search" onAction="#search" styleClass="text-action"/>
+                    <Button id="memory-browse" text="Browse all" onAction="#browse" styleClass="text-action"/>
+                </HBox>
+                <Label fx:id="searchHelp"
+                       styleClass="caption" wrapText="true"/>
+                <HBox styleClass="theme-actions">
+                    <VBox styleClass="theme-fields" prefWidth="235" minWidth="180">
+                        <ListView fx:id="results" id="memory-results" accessibleText="Local notes" prefHeight="156"
+                                  VBox.vgrow="ALWAYS"/>
+                        <HBox styleClass="theme-actions">
+                            <Button fx:id="previous" text="Previous" onAction="#previousPage" styleClass="text-action"/>
+                            <Button fx:id="next" text="Next" onAction="#nextPage" styleClass="text-action"/>
+                        </HBox>
+                    </VBox>
+                    <VBox styleClass="theme-fields" HBox.hgrow="ALWAYS" minWidth="325">
+                        <Label fx:id="source" id="memory-source" styleClass="caption" wrapText="true" minHeight="-Infinity"/>
+                        <ComboBox fx:id="profileKey" id="memory-key" accessibleText="Preference key"/>
+                        <TextArea fx:id="editor" id="memory-editor" promptText="Write a fictional note" accessibleText="Note text"
+                                  wrapText="true" prefRowCount="3" prefColumnCount="18" VBox.vgrow="ALWAYS"/>
+                        <HBox styleClass="theme-actions">
+                            <Button id="memory-new" text="New" onAction="#newNote" styleClass="text-action"/>
+                            <Button fx:id="saveButton" id="memory-save" onAction="#save" styleClass="text-action"/>
+                            <Button fx:id="deleteButton" id="memory-delete" text="Delete…" onAction="#delete" styleClass="text-action"/>
+                        </HBox>
+                    </VBox>
+                </HBox>
+            </VBox>
+        </VBox>
+    </ScrollPane>
+    <Label fx:id="feedback" id="memory-feedback" wrapText="true" minHeight="-Infinity"/>
+    <HBox fx:id="confirmation" styleClass="theme-actions" alignment="CENTER_RIGHT">
+        <Button fx:id="cancelButton" id="memory-cancel" text="Cancel" onAction="#cancel" styleClass="text-action"/>
+        <Button fx:id="confirmButton" id="memory-confirm" onAction="#confirm" styleClass="text-action"/>
+    </HBox>
+</VBox>
