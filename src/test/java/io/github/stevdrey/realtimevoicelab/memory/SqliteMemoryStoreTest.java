@@ -508,7 +508,7 @@ final class SqliteMemoryStoreTest {
 
     @ParameterizedTest
     @EnumSource(SchemaDamage.class)
-    void rejectsRestoredSchemasWithIncompatibleKeys(SchemaDamage damage) throws Exception {
+    void rejectsRestoredSchemasWithIncompatibleKeysOrVectorTypes(SchemaDamage damage) throws Exception {
         var file = db();
         var store = open(file);
         var child = new MemoryScope(scope.profileId(), RoleDefinition.COMIC_CREATOR_COACH,
@@ -542,6 +542,55 @@ final class SqliteMemoryStoreTest {
                 () -> assertArrayEquals(restoredBytes, Files.readAllBytes(file)),
                 () -> assertEquals(3, integer(file, "SELECT count(*) FROM memory_records")),
                 () -> assertEquals(2, integer(file, "SELECT count(*) FROM memory_consent")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsTextEvenWhenItsBytesFormAValidVector(boolean strictAny) throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        if (strictAny) {
+            restoreTable(file, "memory_records", "embedding BLOB", "embedding ANY");
+        } else {
+            // Keep the declared BLOB type while allowing SQLite to store a different storage class.
+            restoreTable(file, "memory_records", ") STRICT", ")");
+        }
+        execute(file, """
+                UPDATE memory_records SET embedding_model = 'test', embedding_dimensions = 2, embedding = 'ABCDEFGH'
+                """);
+        assertEquals(1, integer(file, "SELECT typeof(embedding) = 'text' FROM memory_records"));
+        var bytes = Files.readAllBytes(file);
+        var query = new Embedding(new Embedding.Space("test", 2), 1, 0);
+        assertThrows(IOException.class, () -> store.search(scope, Kind.SEMANTIC, query, 1));
+        if (strictAny) {
+            assertThrows(IOException.class, () -> open(file));
+        }
+        assertArrayEquals(bytes, Files.readAllBytes(file));
+    }
+
+    @Test
+    void acceptsLittleEndianBlobAndSkipsUnindexedNullTriplet() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var indexed = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
+        execute(file, """
+                UPDATE memory_records SET embedding_model = 'test', embedding_dimensions = 2,
+                    embedding = X'4142434445464748'
+                """);
+        store.save(scope, new Semantic("Moon"), SOURCE, TTL);
+        assertEquals(1, integer(file, "SELECT count(*) FROM memory_records WHERE typeof(embedding) = 'blob'"));
+        assertEquals(1, integer(file, """
+                SELECT count(*) FROM memory_records WHERE embedding IS NULL
+                    AND embedding_model IS NULL AND embedding_dimensions IS NULL
+                """));
+        var query = new Embedding(new Embedding.Space("test", 2), 781.0352172851562f, 204057.078125f);
+        var results = open(file).search(scope, Kind.SEMANTIC, query, 2);
+        assertEquals(1, results.size());
+        assertEquals(indexed.id(), results.getFirst().id());
+        assertEquals(1, results.getFirst().cosine(), 1e-15);
     }
 
     @Test
@@ -728,27 +777,7 @@ final class SqliteMemoryStoreTest {
     }
 
     private void restoreWithSchemaDamage(Path file, SchemaDamage damage) throws Exception {
-        String ddl;
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
-                var query = connection.prepareStatement("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?")) {
-            query.setString(1, damage.table);
-            try (var rows = query.executeQuery()) {
-                assertTrue(rows.next());
-                ddl = rows.getString(1);
-            }
-        }
-        assertTrue(ddl.contains(damage.clause));
-        String restored = "restored_" + damage.table;
-        execute(file, "PRAGMA foreign_keys = OFF",
-                ddl.replace("CREATE TABLE " + damage.table, "CREATE TABLE " + restored)
-                        .replace(damage.clause, damage.replacement),
-                "INSERT INTO " + restored + " SELECT * FROM " + damage.table,
-                "DROP TABLE " + damage.table,
-                "ALTER TABLE " + restored + " RENAME TO " + damage.table);
-        if ("memory_records".equals(damage.table)) {
-            execute(file, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)",
-                    "CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
-        }
+        restoreTable(file, damage.table, damage.clause, damage.replacement);
         switch (damage) {
             case PARTIAL_PROFILE_KEY -> execute(file, """
                     CREATE UNIQUE INDEX partial_profile_key ON memory_records(scope, profile_key) WHERE text = 'Teal'
@@ -763,7 +792,34 @@ final class SqliteMemoryStoreTest {
         }
     }
 
+    private void restoreTable(Path file, String table, String clause, String replacement) throws Exception {
+        String ddl;
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+                var query = connection.prepareStatement("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?")) {
+            query.setString(1, table);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                ddl = rows.getString(1);
+            }
+        }
+        assertTrue(ddl.contains(clause));
+        String restored = "restored_" + table;
+        execute(file, "PRAGMA foreign_keys = OFF",
+                ddl.replace("CREATE TABLE " + table, "CREATE TABLE " + restored)
+                        .replace(clause, replacement),
+                "INSERT INTO " + restored + " SELECT * FROM " + table,
+                "DROP TABLE " + table,
+                "ALTER TABLE " + restored + " RENAME TO " + table);
+        if ("memory_records".equals(table)) {
+            execute(file, "CREATE INDEX memory_by_scope_kind ON memory_records(scope, kind, save_order DESC)",
+                    "CREATE INDEX memory_by_expiry ON memory_records(expires_at)");
+        }
+    }
+
     private enum SchemaDamage {
+        MODEL_ANY("memory_records", "embedding_model TEXT", "embedding_model ANY"),
+        DIMENSIONS_REAL("memory_records", "embedding_dimensions INTEGER", "embedding_dimensions REAL"),
+        EMBEDDING_ANY("memory_records", "embedding BLOB", "embedding ANY"),
         MISSING_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER"),
         NON_ALIAS_SAVE_ORDER_KEY("memory_records", "save_order INTEGER PRIMARY KEY", "save_order INTEGER PRIMARY KEY DESC"),
         MISSING_RECORD_KEY("memory_records", "UNIQUE (scope, id),", ""),

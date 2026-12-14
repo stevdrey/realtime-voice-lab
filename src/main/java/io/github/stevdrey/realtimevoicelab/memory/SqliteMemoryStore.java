@@ -214,7 +214,9 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
             var order = Comparator.comparingDouble(Match::cosine).reversed().thenComparing(m -> m.id().toString());
             var best = new PriorityQueue<Match>(k, order.reversed());
             try (var statement = connection.prepareStatement("""
-                    SELECT id, embedding_model, embedding_dimensions, embedding
+                    SELECT id, embedding_model, embedding_dimensions, embedding,
+                           typeof(embedding_model) = 'text' AND typeof(embedding_dimensions) = 'integer'
+                               AND typeof(embedding) = 'blob' AS valid_storage
                     FROM memory_records JOIN memory_consent USING (scope)
                     WHERE scope = ? AND grant_type = ? AND kind = ? AND expires_at > ?
                         AND (embedding IS NOT NULL OR embedding_model IS NOT NULL OR embedding_dimensions IS NOT NULL)
@@ -226,6 +228,10 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         requireNotInterrupted();
+                        // JDBC getters can convert a restored TEXT value into plausible Float32 bytes.
+                        if (!rows.getBoolean("valid_storage")) {
+                            throw new SQLException("Invalid embedding storage");
+                        }
                         if (!query.space().model().equals(rows.getString(2))
                                 || query.space().dimensions() != rows.getLong(3)) {
                             throw new IllegalArgumentException("Incompatible embedding spaces");

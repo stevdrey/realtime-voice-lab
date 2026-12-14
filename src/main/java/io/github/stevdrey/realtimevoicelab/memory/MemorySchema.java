@@ -45,7 +45,14 @@ final class MemorySchema {
             throw new SQLException("Unsupported memory database");
         }
         requireRecordSchema(sql);
-        sql.executeQuery("SELECT embedding_model, embedding_dimensions, embedding FROM memory_records LIMIT 0").close();
+        if (readInteger(sql, """
+                SELECT count(*) FROM pragma_table_info('memory_records', 'main')
+                WHERE (name = 'embedding_model' AND upper(type) = 'TEXT')
+                   OR (name = 'embedding_dimensions' AND upper(type) = 'INTEGER')
+                   OR (name = 'embedding' AND upper(type) = 'BLOB')
+                """) != 3) {
+            throw new SQLException("Missing or incompatible embedding columns");
+        }
     }
 
     private static void requireRecordSchema(Statement sql) throws SQLException {
