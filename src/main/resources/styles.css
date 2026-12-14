@@ -457,3 +457,17 @@
     -fx-text-fill: -rv-heading;
     -fx-font-weight: bold;
 }
+
+#memory-results .list-cell {
+    -fx-background-color: -rv-control;
+    -fx-text-fill: -rv-text;
+}
+
+#memory-results .list-cell:filled:selected {
+    -fx-background-color: -rv-primary-hover;
+    -fx-text-fill: -rv-on-primary;
+}
+
+#memory-dialog .text-area {
+    -fx-prompt-text-fill: -rv-muted;
+}

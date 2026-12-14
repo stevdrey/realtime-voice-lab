@@ -9,7 +9,7 @@ import static java.util.Objects.requireNonNull;
 
 /** An explicitly selected piece of durable text and its local provenance. */
 public record MemoryRecord(UUID id, Content content, Provenance provenance, Instant createdAt, Instant expiresAt) {
-    private static final int MAX_TEXT_LENGTH = 4096;
+    public static final int MAX_TEXT_LENGTH = 4096;
     private static final Pattern PROFILE_KEY = Pattern.compile("[a-z][a-z0-9_.-]{0,63}");
 
     public enum Kind { EPISODIC, SEMANTIC, PROFILE }

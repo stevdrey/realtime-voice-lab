@@ -30,6 +30,7 @@
             <Label text="JavaFX Desktop" styleClass="caption"/>
             <Label fx:id="layoutError" id="layout-error" text="Layout change could not be applied."
                    styleClass="caption, settings-error" visible="false"/>
+            <Button fx:id="memoryButton" id="memory-button" text="Memory" styleClass="text-action"/>
             <MenuButton fx:id="layoutButton" id="layout-button" text="Layout" styleClass="text-action">
                 <items>
                     <CheckMenuItem fx:id="transcriptOnRight" id="transcript-on-right" text="Conversation on right"/>

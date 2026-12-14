@@ -20,7 +20,16 @@ import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 
 public final class RealtimeVoiceLabApp extends Application {
+    private final Path memoryDirectory;
     private WorkspaceController workspace;
+
+    public RealtimeVoiceLabApp() {
+        this(Path.of(System.getProperty("user.home"), ".realtime-voice-lab"));
+    }
+
+    RealtimeVoiceLabApp(Path memoryDirectory) {
+        this.memoryDirectory = memoryDirectory;
+    }
 
     public static void main(String[] args) {
         launch(args);
@@ -62,7 +71,8 @@ public final class RealtimeVoiceLabApp extends Application {
                Function<Window, Path> pdfDestination) throws IOException {
         var loader = new FXMLLoader(getClass().getResource("workspace.fxml"));
         var theme = new WorkspaceTheme();
-        workspace = new WorkspaceController(transport, microphone, speaker, profiles, theme, projects, pdfDestination);
+        workspace = new WorkspaceController(transport, microphone, speaker, profiles, theme, projects, pdfDestination,
+                memoryDirectory);
         loader.setController(workspace);
         Scene scene;
         try {

@@ -12,6 +12,17 @@ public final class StoryProjectPrivacy {
         return project.items().stream().filter(item -> !accepts(item)).findFirst().map(Storyboard.Item::kind);
     }
 
+    /** Child memory has no character context. Reject private details instead of saving a redacted copy. */
+    public static boolean acceptsMemory(String text) {
+        var cased = ComicConversation.reviewableText(text, Storyboard.MAX_TEXT_CHARS);
+        if (cased == null || ComicConversation.hasPrivateDetails(cased)) {
+            return false;
+        }
+        var input = new ComicPrivacy.Input(cased, List.of(), ComicPrivacy.Language.detect(cased), false);
+        var result = ComicPrivacyWorker.reviewRules(input);
+        return !result.withheld() && result.text().equals(cased);
+    }
+
     private static boolean accepts(Storyboard.Item item) {
         var cased = ComicConversation.reviewableText(item.text().strip(), Storyboard.MAX_STORED_CHARS);
         if (cased == null) {

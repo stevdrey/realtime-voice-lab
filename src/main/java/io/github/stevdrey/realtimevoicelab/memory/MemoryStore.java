@@ -13,6 +13,20 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Provenance;
 public interface MemoryStore {
     int MAX_LIST_SIZE = 500;
 
+    /** A create-only profile write found a live preference. A confirmed edit must target this exact revision. */
+    final class DuplicateProfileKeyException extends IOException {
+        private final UUID existingId;
+
+        DuplicateProfileKeyException(UUID existingId) {
+            super("This profile key is already in use");
+            this.existingId = existingId;
+        }
+
+        public UUID existingId() {
+            return existingId;
+        }
+    }
+
     enum Consent {
         ADULT_OPT_IN, PARENTAL_OPT_IN;
 
