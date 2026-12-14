@@ -164,11 +164,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
 
     @Override
     public boolean put(MemoryScope scope, Kind kind, UUID id, Embedding vector) throws IOException {
-        purgeExpired(scope);
-        return inTransaction(Transaction.WRITE, connection -> {
-            String key = scope.storageKey();
-            long now = clock.millis();
-            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", key, now);
+        return withVectorSnapshot(scope, (connection, key, now) -> {
             try (var check = connection.prepareStatement("""
                     SELECT EXISTS (
                         SELECT 1 FROM memory_records AS indexed_record
@@ -214,11 +210,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
             throw new IllegalArgumentException("Invalid vector search limit");
         }
         requireNonNull(query);
-        purgeExpired(scope);
-        return inTransaction(Transaction.WRITE, connection -> {
-            String key = scope.storageKey();
-            long now = clock.millis();
-            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", key, now);
+        return withVectorSnapshot(scope, (connection, key, now) -> {
             var order = Comparator.comparingDouble(Match::cosine).reversed().thenComparing(m -> m.id().toString());
             var best = new PriorityQueue<Match>(k, order.reversed());
             try (var statement = connection.prepareStatement("""
@@ -247,6 +239,26 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
             }
             requireNotInterrupted();
             return best.stream().sorted(order).toList();
+        });
+    }
+
+    private <T> T withVectorSnapshot(MemoryScope scope, VectorOperation<T> operation) throws IOException {
+        purgeExpired(scope);
+        return inTransaction(Transaction.WRITE, connection -> {
+            String key = scope.storageKey();
+            long now = clock.millis();
+            update(connection, "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", key, now);
+            // More rows may have expired while acquiring the write lock. Keep that purge on failure.
+            try (var sql = connection.createStatement()) {
+                sql.execute("SAVEPOINT vector_work");
+                try {
+                    return operation.run(connection, key, now);
+                } catch (SQLException | IOException | RuntimeException failure) {
+                    sql.execute("ROLLBACK TO vector_work");
+                    sql.execute("COMMIT");
+                    throw failure;
+                }
+            }
         });
     }
 
@@ -384,6 +396,11 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
     }
 
     private enum Transaction { INITIALIZE, READ, WRITE }
+
+    @FunctionalInterface
+    private interface VectorOperation<T> {
+        T run(Connection connection, String key, long now) throws SQLException, IOException;
+    }
 
     @FunctionalInterface
     private interface SqlOperation<T> {

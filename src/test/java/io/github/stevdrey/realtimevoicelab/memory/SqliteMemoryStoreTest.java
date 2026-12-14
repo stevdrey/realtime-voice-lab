@@ -39,6 +39,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -143,23 +144,48 @@ final class SqliteMemoryStoreTest {
         assertEquals(saved.id(), store.search(scope, Kind.SEMANTIC, replacement, 1).getFirst().id());
     }
 
-    @Test
-    void incompatibleVectorOperationsStillCommitObservedExpirations() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void incompatibleVectorOperationsStillCommitObservedExpirations(boolean expiresBetweenPurges) throws Exception {
         var store = open(db());
         store.grantConsent(scope, Consent.ADULT_OPT_IN);
         var indexed = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
         var target = store.save(scope, new Semantic("Moon"), SOURCE, TTL);
-        assertTrue(store.put(scope, Kind.SEMANTIC, indexed.id(), new EmbeddingProvider.Fake(4).embed("Sun")));
+        var vector = new EmbeddingProvider.Fake(4).embed("Sun");
         var incompatible = new EmbeddingProvider.Fake(8).embed("Moon");
+        assertTrue(store.put(scope, Kind.SEMANTIC, indexed.id(), vector));
         for (Executable operation : List.<Executable>of(
                 () -> store.search(scope, Kind.SEMANTIC, incompatible, 1),
                 () -> store.put(scope, Kind.SEMANTIC, target.id(), incompatible))) {
             store.save(scope, new Episode(MARKER), SOURCE, Duration.ofMillis(1));
-            clock.advance(Duration.ofMillis(1));
+            if (expiresBetweenPurges) {
+                clock.advanceAfterNextRead(Duration.ofMillis(1));
+            } else {
+                clock.advance(Duration.ofMillis(1));
+            }
             assertThrows(IllegalArgumentException.class, operation);
             clock.advance(Duration.ofMillis(-1));
             assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
         }
+    }
+
+    @Test
+    void interruptedVectorWriteKeepsTheSecondPurgeButRollsBackTheAttachment() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var target = store.save(scope, new Semantic("Moon"), SOURCE, TTL);
+        var vector = new EmbeddingProvider.Fake(4).embed("Moon");
+        store.save(scope, new Episode(MARKER), SOURCE, Duration.ofMillis(1));
+        clock.advanceAfterNextRead(Duration.ofMillis(1));
+        try {
+            Thread.currentThread().interrupt();
+            assertThrows(InterruptedIOException.class, () -> store.put(scope, Kind.SEMANTIC, target.id(), vector));
+        } finally {
+            Thread.interrupted();
+        }
+        clock.advance(Duration.ofMillis(-1));
+        assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
+        assertTrue(store.search(scope, Kind.SEMANTIC, vector, 1).isEmpty());
     }
 
     @Test
@@ -766,10 +792,20 @@ final class SqliteMemoryStoreTest {
 
     private static class TestClock extends Clock {
         private Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        private Duration nextStep = Duration.ZERO;
 
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
-        @Override public Instant instant() { return now; }
+        @Override public Instant instant() {
+            var sampled = now;
+            now = now.plus(nextStep);
+            nextStep = Duration.ZERO;
+            return sampled;
+        }
+
+        void advanceAfterNextRead(Duration duration) {
+            nextStep = duration;
+        }
 
         void advance(Duration duration) {
             now = now.plus(duration);

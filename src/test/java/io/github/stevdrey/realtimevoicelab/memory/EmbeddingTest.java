@@ -134,7 +134,9 @@ final class EmbeddingTest {
         });
         server.start();
         try {
-            var origin = "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort();
+            var address = server.getAddress();
+            var origin = new URI("http", null, address.getAddress().getHostAddress(), address.getPort(),
+                    null, null, null);
             assertArrayEquals(new float[]{1, -2}, decode(redirected(origin + "/ok", "synthetic-key", null).embed("moon")));
             assertEquals("Bearer synthetic-key", authorization.get());
             assertEquals("moon", new ObjectMapper().readTree(body.get()).path("input").textValue());
