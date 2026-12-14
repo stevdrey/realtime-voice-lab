@@ -38,6 +38,10 @@ Durable operations use one exact partition made from a local profile ID, role, o
 
 `SqliteMemoryStore` initializes and checks a dedicated database when opened. Each operation verifies the application ID, schema version, primary keys, permitted unique indexes and cascading consent foreign key in its own transaction. Opening the store and explicit maintenance purge expired rows across scopes. Listing purges expired rows in the requested scope in the same transaction as the lookup. A later clock rollback cannot restore purged rows. Each operation closes its JDBC connection. The current desktop session, provider, project and tool paths have no caller that initializes or writes this database.
 
+[RVL-028](https://github.com/stevdrey/realtime-voice-lab/issues/61) adds schema version 2 and `VectorStore`, which `SqliteMemoryStore` also implements. `put` attaches one vector to an existing record, and `search` ranks the eligible vectors by exact cosine. Indexed records of the same kind in a scope share one embedding model and dimension count. Both operations commit the scope's expiry purge before their own transaction, so a rejected or cancelled call cannot restore expired records. A thread interrupt cancels vector operations only. Deletion and revocation still commit.
+
+`EmbeddingProvider` turns one approved text into a vector. `Fake` is the offline implementation, and `OpenAiEmbeddingProvider` is an optional paid integration. `EmbeddingWorker` runs provider and vector store calls on one bounded background thread that its session owner closes. The desktop application does not use these types yet.
+
 ## Declarative workspace mutations
 
 The `ui.mutation` package treats a layout change as data. Logical component IDs are exact, case-sensitive contract values, independent of FXML IDs and CSS selectors. The registry accepts these pairs.

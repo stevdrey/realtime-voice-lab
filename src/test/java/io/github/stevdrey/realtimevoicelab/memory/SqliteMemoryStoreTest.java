@@ -1,6 +1,7 @@
 package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,12 +16,14 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Episode;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Kind;
@@ -32,6 +35,7 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryScope.Audience;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
 import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -119,11 +123,65 @@ final class SqliteMemoryStoreTest {
         var current = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
         var newVector = new EmbeddingProvider.Fake(8).embed("Sun");
         assertTrue(store.put(scope, Kind.SEMANTIC, current.id(), newVector));
+        var neighbor = store.save(scope, new Semantic("Cloud"), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, neighbor.id(), newVector));
         assertFalse(store.put(scope, Kind.SEMANTIC, deleted.id(), oldVector));
         assertFalse(store.put(scope, Kind.SEMANTIC, expired.id(), oldVector));
         assertThrows(IllegalArgumentException.class, () -> store.put(scope, Kind.SEMANTIC, current.id(), oldVector));
-        assertEquals(List.of(current.id()), store.search(scope, Kind.SEMANTIC, newVector, 10)
-                .stream().map(VectorStore.Match::id).toList());
+        assertEquals(Set.of(current.id(), neighbor.id()), store.search(scope, Kind.SEMANTIC, newVector, 10)
+                .stream().map(VectorStore.Match::id).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void replacesTheOnlyIndexedVectorWithAnotherSpace() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var saved = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, saved.id(), new EmbeddingProvider.Fake(4).embed(MARKER)));
+        var replacement = new EmbeddingProvider.Fake(8).embed(MARKER);
+        assertTrue(store.put(scope, Kind.SEMANTIC, saved.id(), replacement));
+        assertEquals(saved.id(), store.search(scope, Kind.SEMANTIC, replacement, 1).getFirst().id());
+    }
+
+    @Test
+    void incompatibleVectorOperationsStillCommitObservedExpirations() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var indexed = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
+        var target = store.save(scope, new Semantic("Moon"), SOURCE, TTL);
+        assertTrue(store.put(scope, Kind.SEMANTIC, indexed.id(), new EmbeddingProvider.Fake(4).embed("Sun")));
+        var incompatible = new EmbeddingProvider.Fake(8).embed("Moon");
+        for (Executable operation : List.<Executable>of(
+                () -> store.search(scope, Kind.SEMANTIC, incompatible, 1),
+                () -> store.put(scope, Kind.SEMANTIC, target.id(), incompatible))) {
+            store.save(scope, new Episode(MARKER), SOURCE, Duration.ofMillis(1));
+            clock.advance(Duration.ofMillis(1));
+            assertThrows(IllegalArgumentException.class, operation);
+            clock.advance(Duration.ofMillis(-1));
+            assertTrue(store.list(scope, Kind.EPISODIC, 1).isEmpty());
+        }
+    }
+
+    @Test
+    void interruptionCancelsVectorWorkButNotDeletionOrRevocation() throws Exception {
+        var store = open(db());
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var kept = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        var deleted = store.save(scope, new Semantic("Moon"), SOURCE, TTL);
+        var vector = new EmbeddingProvider.Fake(4).embed(MARKER);
+        try {
+            Thread.currentThread().interrupt();
+            assertThrows(InterruptedIOException.class, () -> store.put(scope, Kind.SEMANTIC, kept.id(), vector));
+            assertThrows(InterruptedIOException.class, () -> store.search(scope, Kind.SEMANTIC, vector, 1));
+            assertEquals(0, integer(db(), "SELECT count(*) FROM memory_records WHERE embedding IS NOT NULL"));
+            assertTrue(store.delete(scope, deleted.id()));
+            store.revokeConsent(scope);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertFalse(store.hasConsent(scope));
+        assertEquals(0, integer(db(), "SELECT count(*) FROM memory_records"));
     }
 
     @Test

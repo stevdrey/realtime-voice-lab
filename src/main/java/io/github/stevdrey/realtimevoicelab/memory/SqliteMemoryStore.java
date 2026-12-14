@@ -1,6 +1,7 @@
 package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -163,6 +164,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
 
     @Override
     public boolean put(MemoryScope scope, Kind kind, UUID id, Embedding vector) throws IOException {
+        purgeExpired(scope);
         return inTransaction(Transaction.WRITE, connection -> {
             String key = scope.storageKey();
             long now = clock.millis();
@@ -171,6 +173,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                     SELECT EXISTS (
                         SELECT 1 FROM memory_records AS indexed_record
                         WHERE indexed_record.scope = target.scope AND indexed_record.kind = target.kind
+                            AND indexed_record.id <> target.id
                             AND indexed_record.embedding IS NOT NULL
                             AND (indexed_record.embedding_model IS NOT ? OR indexed_record.embedding_dimensions IS NOT ?)
                     ) AS incompatible
@@ -194,12 +197,14 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                     }
                 }
             }
-            return update(connection, """
+            boolean attached = update(connection, """
                     UPDATE memory_records SET embedding_model = ?, embedding_dimensions = ?, embedding = ?
                     WHERE scope = ? AND kind = ? AND id = ? AND expires_at > ?
                     AND EXISTS (SELECT 1 FROM memory_consent WHERE scope = ? AND grant_type = ?)
                     """, vector.space().model(), vector.space().dimensions(), vector.encode(), key, kind.name(),
                     id.toString(), now, key, Consent.requiredFor(scope).name()) == 1;
+            requireNotInterrupted();
+            return attached;
         });
     }
 
@@ -209,6 +214,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
             throw new IllegalArgumentException("Invalid vector search limit");
         }
         requireNonNull(query);
+        purgeExpired(scope);
         return inTransaction(Transaction.WRITE, connection -> {
             String key = scope.storageKey();
             long now = clock.millis();
@@ -227,9 +233,7 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                 statement.setLong(4, now);
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
-                        if (Thread.currentThread().isInterrupted()) {
-                            throw new SQLException("Search interrupted");
-                        }
+                        requireNotInterrupted();
                         if (!query.space().model().equals(rows.getString(2))
                                 || query.space().dimensions() != rows.getLong(3)) {
                             throw new IllegalArgumentException("Incompatible embedding spaces");
@@ -241,8 +245,21 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                     }
                 }
             }
+            requireNotInterrupted();
             return best.stream().sorted(order).toList();
         });
+    }
+
+    /** Commits observed expirations separately, so a later failure or cancellation cannot restore them. */
+    private void purgeExpired(MemoryScope scope) throws IOException {
+        inTransaction(Transaction.WRITE, connection -> update(connection,
+                "DELETE FROM memory_records WHERE scope = ? AND expires_at <= ?", scope.storageKey(), clock.millis()));
+    }
+
+    private void requireNotInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Memory operation cancelled");
+        }
     }
 
     private Match readMatch(ResultSet rows, Embedding query) throws SQLException {
@@ -358,9 +375,6 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
                 MemorySchema.requireCompatible(sql);
             }
             T result = operation.run(connection);
-            if (Thread.currentThread().isInterrupted()) {
-                throw new SQLException("Memory operation interrupted");
-            }
             sql.execute("COMMIT");
             return result;
         } catch (SQLException failure) {
@@ -373,6 +387,6 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore {
 
     @FunctionalInterface
     private interface SqlOperation<T> {
-        T run(Connection connection) throws SQLException;
+        T run(Connection connection) throws SQLException, IOException;
     }
 }

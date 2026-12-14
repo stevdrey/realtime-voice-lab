@@ -1,8 +1,14 @@
 package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodySubscribers;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -18,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -87,10 +94,63 @@ final class EmbeddingTest {
             var provider = new OpenAiEmbeddingProvider(MODEL, 2, request -> reply(200, invalid));
             var failure = assertThrows(IOException.class, () -> provider.embed("marker"));
             assertNull(failure.getCause());
-            assertFalse(failure.toString().contains("marker"));
+            assertEquals("Embedding response was invalid and may have been billed", failure.getMessage());
         }
         var rejected = new OpenAiEmbeddingProvider(MODEL, 2, request -> reply(429, RESPONSE));
-        assertThrows(IOException.class, () -> rejected.embed("moon"));
+        assertFailure("Embedding request failed with HTTP status 429", rejected);
+        assertFailure("Embedding request timed out", new OpenAiEmbeddingProvider(MODEL, 2, request -> {
+            throw new HttpTimeoutException("marker");
+        }));
+        assertFailure("Embedding request failed before a complete response was received",
+                new OpenAiEmbeddingProvider(MODEL, 2, request -> {
+                    throw new IOException("marker");
+                }));
+    }
+
+    @Test
+    void sendsAuthorizedRequestsOverHttpAndBoundsTheResponse() throws Exception {
+        var requests = new AtomicInteger();
+        var authorization = new AtomicReference<String>();
+        var body = new AtomicReference<String>();
+        var release = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+                body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                String path = exchange.getRequestURI().getPath();
+                if (path.equals("/stalled")) {
+                    release.await();
+                }
+                // Trailing whitespace keeps the JSON valid, so only the byte limit can reject it.
+                var bytes = (path.equals("/large") ? RESPONSE + " ".repeat(256 * 1024) : RESPONSE)
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var origin = "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort();
+            assertArrayEquals(new float[]{1, -2}, decode(redirected(origin + "/ok", "synthetic-key", null).embed("moon")));
+            assertEquals("Bearer synthetic-key", authorization.get());
+            assertEquals("moon", new ObjectMapper().readTree(body.get()).path("input").textValue());
+            assertFailure("Embedding request failed before a complete response was received",
+                    redirected(origin + "/large", "synthetic-key", null));
+            assertEquals(2, requests.get());
+            for (String missing : new String[]{null, " "}) {
+                assertFailure("OPENAI_API_KEY is not configured", redirected(origin + "/ok", missing, null));
+            }
+            assertEquals(2, requests.get());
+            assertFailure("Embedding request timed out",
+                    redirected(origin + "/stalled", "synthetic-key", Duration.ofMillis(300)));
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
     }
 
     @Test
@@ -124,6 +184,30 @@ final class EmbeddingTest {
             assertEquals(1, requests.get());
             assertThrows(RejectedExecutionException.class, () -> worker.embed("late"));
         }
+    }
+
+    /** Points the provider's own request at the local server. */
+    private OpenAiEmbeddingProvider redirected(String uri, String key, Duration timeout) {
+        return new OpenAiEmbeddingProvider(MODEL, 2, request -> {
+            assertEquals(Duration.ofSeconds(15), request.timeout().orElseThrow());
+            var local = HttpRequest.newBuilder(request, (name, value) -> true).uri(URI.create(uri));
+            if (timeout != null) {
+                local.timeout(timeout);
+            }
+            return OpenAiEmbeddingProvider.send(local.build(), key);
+        });
+    }
+
+    private void assertFailure(String message, OpenAiEmbeddingProvider provider) {
+        var failure = assertThrows(IOException.class, () -> provider.embed("moon"));
+        assertEquals(message, failure.getMessage());
+        assertNull(failure.getCause());
+    }
+
+    private float[] decode(Embedding vector) {
+        var values = new float[vector.space().dimensions()];
+        ByteBuffer.wrap(vector.encode()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(values);
+        return values;
     }
 
     private OpenAiEmbeddingProvider.Reply reply(int status, String body) {

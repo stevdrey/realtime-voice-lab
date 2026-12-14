@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 
 import io.github.stevdrey.realtimevoicelab.memory.Embedding.Space;
@@ -26,12 +27,19 @@ public final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         Reply post(HttpRequest request) throws IOException, InterruptedException;
     }
 
+    /** Carries a fixed message that is safe to show. */
+    private static final class ProviderException extends IOException {
+        ProviderException(String message) {
+            super(message);
+        }
+    }
+
     private final String model;
     private final Space space;
     private final Transport transport;
 
     public OpenAiEmbeddingProvider(String model, int dimensions) {
-        this(model, dimensions, OpenAiEmbeddingProvider::send);
+        this(model, dimensions, request -> send(request, System.getenv("OPENAI_API_KEY")));
     }
 
     OpenAiEmbeddingProvider(String model, int dimensions, Transport transport) {
@@ -56,6 +64,7 @@ public final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     @Override
     public Embedding embed(String text) throws IOException, InterruptedException {
         MemoryRecord.validateText(text);
+        boolean received = false;
         try {
             var body = JSON.createObjectNode().put("model", model).put("dimensions", space.dimensions())
                     .put("encoding_format", "float").put("input", text);
@@ -64,8 +73,9 @@ public final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
             var reply = transport.post(request);
             if (reply.status() != 200) {
-                throw new IOException();
+                throw new ProviderException("Embedding request failed with HTTP status " + reply.status());
             }
+            received = true;
             var response = JSON.readTree(reply.body());
             var data = response.path("data");
             var item = data.path(0);
@@ -86,16 +96,20 @@ public final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                 values[i] = number.floatValue();
             }
             return new Embedding(space, values);
+        } catch (ProviderException failure) {
+            throw failure;
+        } catch (HttpTimeoutException timeout) {
+            throw new IOException("Embedding request timed out");
         } catch (IOException | RuntimeException failure) {
             // Transport, JSON and header errors can contain sensitive input.
-            throw new IOException("Embedding request failed or response was invalid");
+            throw new IOException(received ? "Embedding response was invalid and may have been billed"
+                    : "Embedding request failed before a complete response was received");
         }
     }
 
-    private static Reply send(HttpRequest request) throws IOException, InterruptedException {
-        String key = System.getenv("OPENAI_API_KEY");
+    static Reply send(HttpRequest request, String key) throws IOException, InterruptedException {
         if (key == null || key.isBlank()) {
-            throw new IOException();
+            throw new ProviderException("OPENAI_API_KEY is not configured");
         }
         var authorized = HttpRequest.newBuilder(request, (name, value) -> true)
                 .header("Authorization", "Bearer " + key).build();
