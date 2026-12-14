@@ -115,6 +115,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -269,6 +270,10 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 var scene = stage.getScene();
                 var results = (ListView<?>) scene.lookup("#memory-results");
+                var help = ((Label) scene.lookup("#memory-search-help")).getText();
+                assertTrue(help.contains("Top 10 · 4,096 UTF-8 bytes for text and keys"));
+                assertTrue(help.contains("Browse all · 25 notes per page"));
+                assertTrue(((Label) scene.lookup("#memory-feedback")).getText().contains("Different words can match"));
                 assertEquals(1, results.getItems().size());
                 assertFalse(results.getItems().getFirst().toString().contains("Moonlight"));
                 results.getSelectionModel().selectFirst();
@@ -408,6 +413,7 @@ class RealtimeVoiceLabAppTest {
             onFxThread(() -> {
                 ((ListView<?>) stage.getScene().lookup("#memory-results")).getSelectionModel().selectFirst();
                 assertEquals(original, memoryEditor(stage).getText());
+                assertFalse(stage.getScene().lookup("#memory-filter-warning").isVisible());
                 assertTrue(memoryButton(stage, "save").isDisabled());
                 assertTrue(stage.getScene().lookup("#memory-length-warning").isVisible());
                 memoryEditor(stage).deleteText(0, 1);
@@ -539,6 +545,10 @@ class RealtimeVoiceLabAppTest {
                 assertSame(stage.getScene().lookup("#memory-query"), stage.getScene().getFocusOwner());
                 ((ListView<?>) stage.getScene().lookup("#memory-results")).getSelectionModel().selectFirst();
                 memoryEditor(stage).setText("Edited moon");
+                memoryButton(stage, "browse").fire();
+                assertEquals("Discard text", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "cancel").fire();
+                assertEquals("Edited moon", memoryEditor(stage).getText());
                 var kind = this.<MemoryRecord.Kind>combo(stage, "#memory-kind");
                 kind.setValue(MemoryRecord.Kind.SEMANTIC);
                 assertEquals("Discard text", memoryButton(stage, "confirm").getText());
@@ -614,6 +624,338 @@ class RealtimeVoiceLabAppTest {
         } finally {
             onFxThread(() -> { stage.close(); return null; });
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void memoryExplorerReopensOnlyAfterDiscardAndParentAccess(boolean child, boolean edit, @TempDir Path directory)
+            throws Exception {
+        var scope = child ? firstMemoryScope(RoleDefinition.COMIC_CREATOR_COACH, MemoryScope.Audience.CHILD)
+                : firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT);
+        var explorer = new MemoryExplorer(directory, scope);
+        explorer.enable(child ? MemoryStore.Consent.PARENTAL_OPT_IN : MemoryStore.Consent.ADULT_OPT_IN);
+        var saved = explorer.add(new MemoryRecord.Semantic("Silver moon"));
+        var stage = onFxThread(Stage::new);
+        try {
+            openEnabledMemory(directory, stage, child);
+            onFxThread(() -> {
+                var selection = memoryRows(stage).getSelectionModel();
+                if (edit) {
+                    selection.selectFirst();
+                }
+                var selected = selection.getSelectedItem();
+                memoryEditor(stage).setText("Paper moon");
+                memoryButton(stage, "open").fire();
+                assertEquals("Discard text", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "cancel").fire();
+                if (child) {
+                    memoryButton(stage, "open").fire();
+                    memoryButton(stage, "confirm").fire();
+                    assertEquals("I am the parent or guardian", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "cancel").fire();
+                }
+                assertSame(selected, selection.getSelectedItem());
+                assertEquals("Paper moon", memoryEditor(stage).getText());
+                assertEquals("Profile 1", combo(stage, "#memory-profile").getValue());
+                assertEquals("No project", combo(stage, "#memory-project").getValue());
+                memoryButton(stage, "open").fire();
+                memoryButton(stage, "confirm").fire();
+                if (child) {
+                    assertEquals("I am the parent or guardian", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "confirm").fire();
+                }
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            onFxThread(() -> {
+                assertEquals("", memoryEditor(stage).getText());
+                memoryRows(stage).getSelectionModel().selectFirst();
+                assertEquals("Silver moon", memoryEditor(stage).getText());
+                memoryButton(stage, "open").fire();
+                if (child) {
+                    assertEquals("I am the parent or guardian", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "confirm").fire();
+                }
+                assertFalse(memoryButton(stage, "confirm").getParent().isVisible());
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            assertEquals(List.of(saved), explorer.browse(MemoryRecord.Kind.SEMANTIC, 5, 0));
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\r", "\r\n", "\u007f", "\n", "\t", "🌙"})
+    void memoryExplorerProtectsOriginalWhenEditorFiltersText(String separator, @TempDir Path directory)
+            throws Exception {
+        var scope = firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT);
+        var store = new SqliteMemoryStore(directory.resolve("memory.db"), Clock.systemUTC());
+        store.grantConsent(scope, MemoryStore.Consent.ADULT_OPT_IN);
+        var original = "Moon" + separator + "Sun";
+        var saved = store.save(scope, new MemoryRecord.Semantic(original),
+                new MemoryRecord.Provenance(MemoryRecord.Origin.OPERATOR_REVIEWED, UUID.randomUUID()), Duration.ofDays(1));
+        var displayed = original.replace("\r", "").replace("\u007f", "");
+        boolean filtered = !original.equals(displayed);
+        var stage = onFxThread(Stage::new);
+        try {
+            openEnabledMemory(directory, stage, false);
+            onFxThread(() -> {
+                memoryRows(stage).getSelectionModel().selectFirst();
+                assertEquals(displayed, memoryEditor(stage).getText());
+                assertTrue(memoryButton(stage, "save").isDisabled());
+                memoryButton(stage, "save").fire();
+                assertFalse(memoryButton(stage, "confirm").getParent().isVisible());
+                assertEquals(filtered, stage.getScene().lookup("#memory-filter-warning").isVisible());
+                assertEquals(filtered, memoryButton(stage, "normalize").isVisible());
+                if (filtered) {
+                    memoryButton(stage, "normalize").fire();
+                    assertEquals("Replace original", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "cancel").fire();
+                }
+                return null;
+            });
+            assertEquals(List.of(saved), store.list(scope, MemoryRecord.Kind.SEMANTIC, 1));
+            try (var db = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("memory.db"));
+                 var sql = db.createStatement();
+                 var row = sql.executeQuery("SELECT CAST(text AS BLOB), embedding FROM memory_records")) {
+                assertTrue(row.next());
+                assertArrayEquals(original.getBytes(StandardCharsets.UTF_8), row.getBytes(1));
+                assertNull(row.getBytes(2));
+            }
+            onFxThread(() -> {
+                if (filtered) {
+                    memoryEditor(stage).appendText(" sky");
+                    memoryButton(stage, "save").fire();
+                    assertEquals("Replace original", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "cancel").fire();
+                    memoryEditor(stage).setText(displayed);
+                    assertTrue(memoryButton(stage, "save").isDisabled());
+                    memoryButton(stage, "normalize").fire();
+                } else {
+                    memoryEditor(stage).appendText(" sky");
+                    memoryButton(stage, "save").fire();
+                }
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            var updated = store.list(scope, MemoryRecord.Kind.SEMANTIC, 1).getFirst();
+            assertEquals(filtered ? displayed : displayed + " sky", updated.content().text());
+            assertFalse(updated.id().equals(saved.id()));
+            assertEquals(saved.provenance().sourceId(), updated.provenance().sourceId());
+            assertEquals(saved.createdAt(), updated.createdAt());
+            assertEquals(saved.expiresAt(), updated.expiresAt());
+            assertFalse(store.delete(scope, saved.id()));
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @Test
+    void memoryExplorerCancelsDraftLossOnNavigation(@TempDir Path directory) throws Exception {
+        var explorer = new MemoryExplorer(directory,
+                firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT));
+        explorer.enable(MemoryStore.Consent.ADULT_OPT_IN);
+        explorer.add(new MemoryRecord.Semantic("Silver moon"));
+        explorer.add(new MemoryRecord.Semantic("Red sun"));
+        var stage = onFxThread(Stage::new);
+        try {
+            openEnabledMemory(directory, stage, false);
+            onFxThread(() -> {
+                var selection = memoryRows(stage).getSelectionModel();
+                var profile = combo(stage, "#memory-profile");
+                var project = combo(stage, "#memory-project");
+                memoryEditor(stage).setText("New draft");
+                selection.selectFirst();
+                memoryButton(stage, "cancel").fire();
+                assertTrue(selection.isEmpty());
+                assertEquals("New draft", memoryEditor(stage).getText());
+                selection.selectFirst();
+                memoryButton(stage, "confirm").fire();
+                var first = selection.getSelectedItem();
+                assertNotNull(first);
+                memoryEditor(stage).setText("Edited draft");
+                for (var navigate : List.<Runnable>of(selection::selectLast,
+                        () -> profile.getSelectionModel().select(1), () -> project.getSelectionModel().select(1),
+                        () -> memoryButton(stage, "new").fire(), () -> memoryButton(stage, "close").fire())) {
+                    navigate.run();
+                    assertTrue(memoryButton(stage, "confirm").getParent().isVisible());
+                    assertEquals("Discard text", memoryButton(stage, "confirm").getText());
+                    memoryButton(stage, "cancel").fire();
+                    assertSame(first, selection.getSelectedItem());
+                    assertEquals(0, profile.getSelectionModel().getSelectedIndex());
+                    assertEquals(0, project.getSelectionModel().getSelectedIndex());
+                    assertEquals("Edited draft", memoryEditor(stage).getText());
+                }
+                memoryButton(stage, "new").fire();
+                memoryButton(stage, "confirm").fire();
+                assertTrue(selection.isEmpty());
+                assertEquals("", memoryEditor(stage).getText());
+                assertSame(memoryEditor(stage), stage.getScene().getFocusOwner());
+                memoryEditor(stage).setText("Another draft");
+                project.getSelectionModel().select(1);
+                memoryButton(stage, "confirm").fire();
+                assertTrue(memoryRows(stage).getItems().isEmpty());
+                assertEquals("", memoryEditor(stage).getText());
+                assertEquals("Project 1", project.getValue());
+                assertFalse(memoryButton(stage, "consent").isVisible());
+                return null;
+            });
+            assertEquals(2, explorer.browse(MemoryRecord.Kind.SEMANTIC, 5, 0).size());
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @Test
+    void memoryExplorerRechecksConsentAfterExternalRevocation(@TempDir Path directory) throws Exception {
+        var scope = firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT);
+        var other = new MemoryExplorer(directory, scope);
+        other.enable(MemoryStore.Consent.ADULT_OPT_IN);
+        var saved = other.add(new MemoryRecord.Semantic("Paper moon"));
+        var stage = onFxThread(Stage::new);
+        try {
+            openEnabledMemory(directory, stage, false);
+            onFxThread(() -> {
+                memoryRows(stage).getSelectionModel().selectFirst();
+                return null;
+            });
+            other.revoke();
+            onFxThread(() -> {
+                assertEquals("Paper moon", memoryEditor(stage).getText());
+                memoryEditor(stage).appendText(" and sun");
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "This note has expired or changed");
+            onFxThread(() -> {
+                assertEquals("Paper moon and sun", memoryEditor(stage).getText());
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Memory is no longer enabled");
+            onFxThread(() -> {
+                memoryButton(stage, "browse").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "No notes");
+            onFxThread(() -> {
+                assertTrue(memoryRows(stage).getItems().isEmpty());
+                memoryButton(stage, "open").fire();
+                return null;
+            });
+            awaitMemory(stage, "Memory is off");
+            assertFalse(other.enabled());
+            other.enable(MemoryStore.Consent.ADULT_OPT_IN);
+            assertFalse(other.edit(MemoryRecord.Kind.SEMANTIC, saved.id(), "Later"));
+            assertTrue(other.browse(MemoryRecord.Kind.SEMANTIC, 5, 0).isEmpty());
+            assertTrue(other.search(MemoryRecord.Kind.SEMANTIC, "moon").hits().isEmpty());
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @Test
+    void memoryExplorerKeyboardAtMinimumSize(@TempDir Path directory) throws Exception {
+        var scope = firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT);
+        var store = new SqliteMemoryStore(directory.resolve("memory.db"), Clock.systemUTC());
+        store.grantConsent(scope, MemoryStore.Consent.ADULT_OPT_IN);
+        var saved = store.save(scope, new MemoryRecord.Semantic("Moon\r\n".repeat(50) + "Sun"),
+                new MemoryRecord.Provenance(MemoryRecord.Origin.OPERATOR_REVIEWED, UUID.randomUUID()), Duration.ofDays(1));
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport(), new FakeMicrophone().microphone(),
+                        new FakeSpeaker().playback(), stage.focusedProperty());
+                stage.setWidth(760);
+                stage.setHeight(520);
+                memoryButton(stage, "button").requestFocus();
+                typeMemoryKey(stage, KeyCode.SPACE);
+                var profile = combo(stage, "#memory-profile");
+                assertSame(profile, stage.getScene().getFocusOwner());
+                typeMemoryKey(stage, KeyCode.F4);
+                assertTrue(profile.isShowing());
+                typeMemoryKey(stage, KeyCode.ESCAPE);
+                assertFalse(profile.isShowing());
+                typeMemoryKey(stage, KeyCode.TAB);
+                typeMemoryKey(stage, KeyCode.TAB);
+                assertSame(memoryButton(stage, "open"), stage.getScene().getFocusOwner());
+                typeMemoryKey(stage, KeyCode.SPACE);
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                assertSame(memoryButton(stage, "open"), scene.getFocusOwner());
+                for (int i = 0; i < 10 && scene.getFocusOwner() != memoryRows(stage); i++) {
+                    typeMemoryKey(stage, KeyCode.TAB);
+                }
+                assertSame(memoryRows(stage), scene.getFocusOwner());
+                typeMemoryKey(stage, KeyCode.HOME);
+                assertTrue(scene.lookup("#memory-filter-warning").isVisible());
+                assertTrue(memoryButton(stage, "save").isDisabled());
+                typeMemoryKey(stage, KeyCode.TAB);
+                assertSame(memoryEditor(stage), scene.getFocusOwner());
+                Event.fireEvent(memoryEditor(stage), new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.END,
+                        false, true, false, false));
+                return null;
+            });
+            awaitOnFxThread(() -> memoryEditor(stage).getScrollTop() > 0, "Editor did not scroll to the end");
+            onFxThread(() -> {
+                var scene = stage.getScene();
+                var editor = memoryEditor(stage);
+                Event.fireEvent(editor, new KeyEvent(KeyEvent.KEY_TYPED, "x", "", KeyCode.UNDEFINED,
+                        false, false, false, false));
+                assertTrue(editor.getText().endsWith("Sunx"));
+                typeMemoryKey(stage, KeyCode.ESCAPE);
+                assertSame(memoryButton(stage, "cancel"), scene.getFocusOwner());
+                typeMemoryKey(stage, KeyCode.ESCAPE);
+                assertSame(editor, scene.getFocusOwner());
+                assertTrue(editor.getText().endsWith("Sunx"));
+                var scroll = (ScrollPane) scene.lookup("#memory-scroll");
+                assertTrue(scroll.getContent().getBoundsInLocal().getWidth() <= scroll.getViewportBounds().getWidth() + 1);
+                return null;
+            });
+            assertEquals(List.of(saved), store.list(scope, MemoryRecord.Kind.SEMANTIC, 1));
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    private void typeMemoryKey(Stage stage, KeyCode key) {
+        var target = stage.getScene().getFocusOwner();
+        pressFocusedKey(stage, key);
+        Event.fireEvent(target, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", key, false, false, false, false));
+    }
+
+    private void openEnabledMemory(Path directory, Stage stage, boolean child) throws Exception {
+        onFxThread(() -> {
+            new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport(), new FakeMicrophone().microphone(),
+                    new FakeSpeaker().playback(), stage.focusedProperty());
+            if (child) {
+                var settings = openSettings(stage);
+                this.<Preset>combo(settings, "#settings-preset").setValue(Preset.COMIC_CREATOR_COACH);
+                ((Button) settings.lookup("#apply-settings")).fire();
+            }
+            memoryButton(stage, "button").fire();
+            memoryButton(stage, "open").fire();
+            if (child) {
+                memoryButton(stage, "confirm").fire();
+            }
+            return null;
+        });
+        awaitMemory(stage, "Select a note");
+    }
+
+    private ListView<?> memoryRows(Stage stage) {
+        return (ListView<?>) stage.getScene().lookup("#memory-results");
     }
 
     private MemoryScope firstMemoryScope(RoleDefinition role, MemoryScope.Audience audience) {

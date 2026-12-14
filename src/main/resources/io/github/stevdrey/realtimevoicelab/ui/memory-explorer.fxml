@@ -29,7 +29,7 @@
                     <Button id="memory-search" text="Search" onAction="#search" styleClass="text-action"/>
                     <Button id="memory-browse" text="Browse all" onAction="#browse" styleClass="text-action"/>
                 </HBox>
-                <Label fx:id="searchHelp"
+                <Label fx:id="searchHelp" id="memory-search-help"
                        styleClass="caption" wrapText="true"/>
                 <HBox styleClass="theme-actions">
                     <VBox styleClass="theme-fields" prefWidth="235" minWidth="180">
@@ -47,6 +47,11 @@
                                   wrapText="true" prefRowCount="3" prefColumnCount="18" VBox.vgrow="ALWAYS"/>
                         <Label fx:id="lengthWarning" id="memory-length-warning" styleClass="settings-error"
                                wrapText="true" minHeight="-Infinity"/>
+                        <Label fx:id="filterWarning" id="memory-filter-warning" styleClass="settings-error"
+                               text="This editor hides some characters. The original stays intact until you confirm replacement."
+                               wrapText="true" minHeight="-Infinity"/>
+                        <Button fx:id="normalizeButton" id="memory-normalize" text="Use displayed text…"
+                                onAction="#save" styleClass="text-action"/>
                         <HBox styleClass="theme-actions">
                             <Button id="memory-new" text="New" onAction="#newNote" styleClass="text-action"/>
                             <Button fx:id="saveButton" id="memory-save" onAction="#save" styleClass="text-action"/>

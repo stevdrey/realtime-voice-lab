@@ -88,6 +88,7 @@ class MemoryExplorerTest {
         var conflict = assertThrows(MemoryStore.DuplicateProfileKeyException.class,
                 () -> explorer.add(new Profile("language", "French")));
         assertEquals(saved.id(), conflict.existingId());
+        assertTrue(explorer.edit(Kind.PROFILE, saved.id(), "Italian"));
         assertEquals(List.of(saved), explorer.browse(Kind.PROFILE, 5, 0));
         assertTrue(explorer.edit(Kind.PROFILE, saved.id(), "Spanish"));
         assertFalse(explorer.edit(Kind.PROFILE, conflict.existingId(), "French"));

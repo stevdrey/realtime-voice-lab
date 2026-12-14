@@ -356,8 +356,12 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore, Memory
     boolean editIndexed(MemoryScope scope, Kind kind, UUID id, String text, Embedding vector) throws IOException {
         MemoryRecord.validateText(text);
         return withVectorSnapshot(scope, (connection, key, now) -> {
-            if (find(connection, scope, kind, id, now).isEmpty()) {
+            var current = find(connection, scope, kind, id, now);
+            if (current.isEmpty()) {
                 return false;
+            }
+            if (current.get().content().text().equals(text)) {
+                return true;
             }
             var revised = UUID.randomUUID();
             update(connection, """
