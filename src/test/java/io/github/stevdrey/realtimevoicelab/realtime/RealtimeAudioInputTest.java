@@ -203,6 +203,8 @@ class RealtimeAudioInputTest {
             socket.peerClose(1000, "");
 
             var second = ready(session);
+            // The line closes before captureEnded clears the previous connection's capture worker.
+            await(() -> session.workspace().microphone().canStart());
             record(session, device, 3);
             session.close();
             await(() -> device.closes.get() == 3);

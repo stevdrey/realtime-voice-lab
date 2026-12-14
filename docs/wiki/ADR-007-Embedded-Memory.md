@@ -20,4 +20,10 @@ Mark the database with a dedicated SQLite application ID and schema version. Ini
 
 ## Consequences
 
-The driver includes native SQLite libraries and needs native access on the JVM module path. A storage caller supplies a file in a trusted local directory and runs database operations off the FX Application Thread. The database holds readable text. The application must choose and review what it sends to durable storage before a future integration enables it. Embeddings and a memory explorer are tracked in [RVL-028](https://github.com/stevdrey/realtime-voice-lab/issues/61) and [RVL-029](https://github.com/stevdrey/realtime-voice-lab/issues/62).
+The driver includes native SQLite libraries and needs native access on the JVM module path. A storage caller supplies a file in a trusted local directory and runs database operations off the FX Application Thread. The database holds readable text. The application must choose and review what it sends to durable storage before a future integration enables it. A memory explorer is tracked in [RVL-029](https://github.com/stevdrey/realtime-voice-lab/issues/62).
+
+## Schema version 2 (2026-12-12)
+
+[RVL-028](https://github.com/stevdrey/realtime-voice-lab/issues/61) adds exact vector search over the stored records. Each record row can hold one Float32 vector with its model ID and dimensions, so vectors share the text's scope, expiry, deletion and consent revocation. A separate vector table or index would need its own cleanup rules.
+
+New files are initialized at version 2. Opening a compatible version 1 file upgrades it in one transaction and leaves its records unindexed. Builds that only support version 1 reject upgraded files, and there is no downgrade.
