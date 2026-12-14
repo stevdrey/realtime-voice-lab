@@ -26,6 +26,13 @@ public interface MemoryRetrieval {
         }
     }
 
-    /** Consider the best K eligible vectors. Skip whole records that exceed the remaining UTF-8 budget. */
-    List<Hit> retrieve(MemoryScope scope, Kind kind, Embedding query, Limits limits) throws IOException;
+    /** The omitted count covers matches among the best K that did not fit the text budget. */
+    record Results(List<Hit> hits, int omitted) {
+        public Results {
+            hits = List.copyOf(hits);
+        }
+    }
+
+    /** Consider the best K eligible vectors. Skip and count whole records that exceed the remaining UTF-8 budget. */
+    Results retrieve(MemoryScope scope, Kind kind, Embedding query, Limits limits) throws IOException;
 }

@@ -2,6 +2,7 @@ package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -17,6 +18,7 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Provenance;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Semantic;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Hit;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Limits;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Results;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryScope.Audience;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
 import io.github.stevdrey.realtimevoicelab.realtime.RoleDefinition;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class MemoryExplorerTest {
     @TempDir Path directory;
@@ -54,10 +57,10 @@ class MemoryExplorerTest {
         store.save(scope, new Semantic("unindexed"), source, Duration.ofDays(1));
         assertEquals(List.of(target), store.list(scope, Kind.SEMANTIC, 1, 1));
         var limits = new Limits(1, 0.6, 4);
-        assertEquals(List.of(new Hit(target, 0.6)), store.retrieve(scope, Kind.SEMANTIC, query, limits));
-        assertTrue(store.retrieve(scope, Kind.SEMANTIC, query, new Limits(1, 0.61, 4)).isEmpty());
+        assertEquals(new Results(List.of(new Hit(target, 0.6)), 0), store.retrieve(scope, Kind.SEMANTIC, query, limits));
+        assertTrue(store.retrieve(scope, Kind.SEMANTIC, query, new Limits(1, 0.61, 4)).hits().isEmpty());
         store.revokeConsent(scope);
-        assertTrue(store.retrieve(scope, Kind.SEMANTIC, query, limits).isEmpty());
+        assertTrue(store.retrieve(scope, Kind.SEMANTIC, query, limits).hits().isEmpty());
     }
 
     @Test
@@ -68,8 +71,9 @@ class MemoryExplorerTest {
         var small = store.addIndexed(scope, new Profile("a", "é"), source, Duration.ofDays(1),
                 new Embedding(space, 3, 4));
         store.addIndexed(scope, new Profile("b", "c"), source, Duration.ofDays(1), new Embedding(space, 0, 1));
-        assertEquals(List.of(new Hit(small, 0.6)), store.retrieve(scope, Kind.PROFILE, query, new Limits(3, 0, 4)));
-        assertTrue(store.retrieve(scope, Kind.PROFILE, query, new Limits(1, 0, 8)).isEmpty());
+        assertEquals(new Results(List.of(new Hit(small, 0.6)), 2),
+                store.retrieve(scope, Kind.PROFILE, query, new Limits(3, 0, 4)));
+        assertEquals(new Results(List.of(), 1), store.retrieve(scope, Kind.PROFILE, query, new Limits(1, 0, 8)));
         assertThrows(IllegalArgumentException.class, () -> new Limits(1, Double.NaN, 1));
         assertThrows(IllegalArgumentException.class, () -> new Limits(1, 1.01, 1));
         assertThrows(IllegalArgumentException.class, () -> new Limits(0, 0, 1));
@@ -89,15 +93,15 @@ class MemoryExplorerTest {
         assertFalse(explorer.edit(Kind.PROFILE, conflict.existingId(), "French"));
         assertFalse(explorer.delete(saved.id()));
         assertFalse(open().put(scope, Kind.PROFILE, saved.id(), query));
-        assertTrue(explorer.search(Kind.PROFILE, "Italian").isEmpty());
+        assertTrue(explorer.search(Kind.PROFILE, "Italian").hits().isEmpty());
         var reopened = new MemoryExplorer(directory, scope);
-        var updated = reopened.search(Kind.PROFILE, "SPANISH").getFirst().record();
+        var updated = reopened.search(Kind.PROFILE, "SPANISH").hits().getFirst().record();
         assertEquals(new Profile("language", "Spanish"), updated.content());
         assertEquals(saved.provenance(), updated.provenance());
         assertEquals(saved.createdAt(), updated.createdAt());
         assertEquals(saved.expiresAt(), updated.expiresAt());
         assertTrue(reopened.delete(updated.id()));
-        assertTrue(explorer.search(Kind.PROFILE, "Spanish").isEmpty());
+        assertTrue(explorer.search(Kind.PROFILE, "Spanish").hits().isEmpty());
     }
 
     @Test
@@ -114,7 +118,8 @@ class MemoryExplorerTest {
             Thread.interrupted();
         }
         assertEquals(List.of(saved), explorer.browse(Kind.SEMANTIC, 10, 0));
-        assertEquals(List.of(new Hit(saved, 1)), store.retrieve(scope, Kind.SEMANTIC, query, MemoryExplorer.SEARCH));
+        assertEquals(List.of(new Hit(saved, 1)),
+                store.retrieve(scope, Kind.SEMANTIC, query, MemoryExplorer.SEARCH).hits());
     }
 
     @Test
@@ -131,12 +136,47 @@ class MemoryExplorerTest {
         String contact = "My email is moon@example.invalid";
         assertThrows(IllegalArgumentException.class, () -> explorer.add(new Episode(contact)));
         assertThrows(IllegalArgumentException.class, () -> explorer.edit(Kind.SEMANTIC, saved.id(), contact));
-        assertEquals(saved, explorer.search(Kind.SEMANTIC, "dragon").getFirst().record());
+        assertEquals(saved, explorer.search(Kind.SEMANTIC, "dragon").hits().getFirst().record());
         new MemoryExplorer(directory, child).revoke();
         assertFalse(explorer.enabled());
         assertFalse(explorer.edit(Kind.SEMANTIC, saved.id(), "A blue fox"));
         explorer.enable(Consent.PARENTAL_OPT_IN);
-        assertTrue(explorer.search(Kind.SEMANTIC, "dragon").isEmpty());
+        assertTrue(explorer.search(Kind.SEMANTIC, "dragon").hits().isEmpty());
+    }
+
+    @Test
+    void findsOneWordInALongNoteAndReportsMatchesOverTheBudget() throws Exception {
+        var explorer = new MemoryExplorer(directory, scope);
+        explorer.enable(Consent.ADULT_OPT_IN);
+        var saved = explorer.add(new Semantic("one two three four five six seven eight nine ten eleven twelve thirteen "
+                + "fourteen fifteen sixteen seventeen eighteen nineteen dragon"));
+        assertEquals(saved, explorer.search(Kind.SEMANTIC, "dragon").hits().getFirst().record());
+        assertEquals(new Results(List.of(), 0), explorer.search(Kind.SEMANTIC, "volcano"));
+        explorer.add(new Episode("é".repeat(2049)));
+        assertEquals(new Results(List.of(), 1), explorer.search(Kind.EPISODIC, "é".repeat(2049)));
+    }
+
+    @Test
+    void findsWordsInScriptsWithoutSpaces() {
+        var words = new LocalWordEmbedding();
+        for (var pair : List.of(List.of("月にドラゴンがいる", "ドラゴン"), List.of("月亮上有一条龙和城堡", "城堡"),
+                List.of("มังกรบินไปดวงจันทร์", "ดวงจันทร์"), List.of("Java言語で遊ぶ", "java"), List.of("Java言語で遊ぶ", "言語"))) {
+            assertTrue(words.embed(pair.getFirst()).cosine(words.embed(pair.getLast())) > 0, pair.toString());
+        }
+        assertEquals(0, words.embed("月にドラゴンがいる").cosine(words.embed("城堡")));
+    }
+
+    @Test
+    void opensASymlinkedDirectory() throws Exception {
+        var target = Files.createDirectory(directory.resolve("target"));
+        var link = directory.resolve("link");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "Symbolic links are unavailable");
+        }
+        assertFalse(new MemoryExplorer(link, scope).enabled());
+        assertTrue(Files.exists(target.resolve("memory.db")));
     }
 
     private SqliteMemoryStore open() throws IOException {

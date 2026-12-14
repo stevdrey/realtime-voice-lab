@@ -307,15 +307,16 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore, Memory
     }
 
     @Override
-    public List<Hit> retrieve(MemoryScope scope, Kind kind, Embedding query, Limits limits) throws IOException {
+    public Results retrieve(MemoryScope scope, Kind kind, Embedding query, Limits limits) throws IOException {
         requireNonNull(query);
         return withVectorSnapshot(scope, (connection, key, now) -> {
             // Resolve only ranked IDs, under the same lock and grant as the vector scan.
             var hits = new ArrayList<Hit>();
             int remaining = limits.textBytes();
+            int omitted = 0;
             for (var match : rank(connection, scope, kind, query, limits.topK(), now)) {
                 requireNotInterrupted();
-                if (match.cosine() < limits.minimumCosine() || remaining == 0) {
+                if (match.cosine() < limits.minimumCosine()) {
                     break;
                 }
                 var record = find(connection, scope, kind, match.id(), now).orElseThrow();
@@ -324,10 +325,12 @@ public final class SqliteMemoryStore implements MemoryStore, VectorStore, Memory
                 if (size <= remaining) {
                     hits.add(hit);
                     remaining -= size;
+                } else {
+                    omitted++;
                 }
             }
             requireNotInterrupted();
-            return List.copyOf(hits);
+            return new Results(hits, omitted);
         });
     }
 

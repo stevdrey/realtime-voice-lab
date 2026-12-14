@@ -2,6 +2,7 @@ package io.github.stevdrey.realtimevoicelab.ui;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -24,6 +25,7 @@ import io.github.stevdrey.realtimevoicelab.realtime.Storyboard;
 import javafx.beans.binding.Bindings;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -32,6 +34,7 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
@@ -48,6 +51,9 @@ final class MemoryExplorerController {
     private UUID conflictingPreference;
     private int offset;
     private Runnable confirmationAction;
+    private Node returnFocus;
+    private Kind shownKind;
+    private String savedText = "";
     private Task<?> pending;
     private boolean disposed;
 
@@ -101,11 +107,12 @@ final class MemoryExplorerController {
         confirmation.setVisible(false);
         var limits = MemoryExplorer.SEARCH;
         searchHelp.setText(String.format(Locale.ROOT,
-                "Untrusted text · Local word search · Top %d · Cosine ≥ %.2f · %,d UTF-8 bytes",
-                limits.topK(), limits.minimumCosine(), limits.textBytes()));
+                "Untrusted text · Local word search · Top %d · Any shared word · %,d UTF-8 bytes",
+                limits.topK(), limits.textBytes()));
         profile.setOnAction(event -> resetScope());
         project.setOnAction(event -> resetScope());
-        kind.setOnAction(event -> browse());
+        shownKind = kind.getValue();
+        kind.setOnAction(event -> changeKind());
         profileKey.valueProperty().addListener((observable, old, key) -> clearConflict());
         query.setTextFormatter(TextInputLimit.formatter(4096));
         // The child review limit applies to writes. Existing notes can use the full storage limit.
@@ -122,9 +129,12 @@ final class MemoryExplorerController {
                 setText(empty ? null : row.score() + row.record().content().text().replaceAll("\\s+", " "));
             }
         });
-        dialog.setOnKeyPressed(event -> {
+        dialog.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
-                if (confirmationAction != null) {
+                var open = List.of(profile, project, kind, profileKey).stream().filter(ComboBox::isShowing).findFirst();
+                if (open.isPresent()) {
+                    open.get().hide();
+                } else if (confirmationAction != null) {
                     cancel();
                 } else {
                     close();
@@ -192,7 +202,7 @@ final class MemoryExplorerController {
             notes.setVisible(enabled);
             dialog.setMaxHeight(enabled ? 510 : Region.USE_PREF_SIZE);
             if (enabled) {
-                browse();
+                page(0);
             } else {
                 clearResults();
                 feedback.setText("Memory is off for this profile, role and project.");
@@ -219,13 +229,40 @@ final class MemoryExplorerController {
         }
     }
 
-    @FXML private void browse() { page(0); }
-    @FXML private void previousPage() { page(offset - PAGE); }
-    @FXML private void nextPage() { page(offset + PAGE); }
+    @FXML private void browse() { discardDraft(() -> page(0)); }
+    @FXML private void previousPage() { discardDraft(() -> page(offset - PAGE)); }
+    @FXML private void nextPage() { discardDraft(() -> page(offset + PAGE)); }
+
+    private boolean hasDraft() {
+        return !editor.getText().equals(savedText);
+    }
+
+    private void discardDraft(Runnable action) {
+        if (hasDraft()) {
+            ask("Discard unsaved text?", "Discard text", action);
+        } else {
+            action.run();
+        }
+    }
+
+    private void changeKind() {
+        if (kind.getValue() == shownKind) {
+            return;
+        }
+        if (results.getSelectionModel().getSelectedItem() == null) {
+            // Choosing the kind of a new note must not erase its text.
+            var draft = editor.getText();
+            page(0);
+            editor.setText(draft);
+        } else {
+            discardDraft(() -> page(0));
+        }
+    }
 
     private void page(int start) {
         var current = explorer;
         var type = kind.getValue();
+        shownKind = type;
         clearResults();
         run(false, () -> current.browse(type, PAGE + 1, start), records -> {
             offset = start;
@@ -247,14 +284,21 @@ final class MemoryExplorerController {
             browse();
             return;
         }
-        run(false, () -> current.search(type, text), hits -> {
+        discardDraft(() -> run(false, () -> current.search(type, text), found -> {
+            var hits = found.hits();
             clearResults();
             query.setText(text);
             results.getItems().setAll(hits.stream().map(hit ->
                     new Row(hit.record(), String.format(Locale.ROOT, "%.3f  ", hit.cosine()))).toList());
             suggestProfileKey();
-            feedback.setText(hits.isEmpty() ? "No matches within the search limits." : "Ranked by local word overlap.");
-        });
+            var status = !hits.isEmpty() ? "Ranked by local word overlap. "
+                    : found.omitted() == 0 ? "No matches within the search limits." : "";
+            if (found.omitted() > 0) {
+                status += found.omitted() + (found.omitted() == 1 ? " match" : " matches")
+                        + " left out by the size limit. Use Browse all.";
+            }
+            feedback.setText(status.strip());
+        }));
     }
 
     private void suggestProfileKey() {
@@ -279,6 +323,7 @@ final class MemoryExplorerController {
                 : record.provenance().origin() + " · Source " + record.provenance().sourceId()
                 + "\nCreated " + record.createdAt() + " · Expires " + record.expiresAt());
         editor.setText(record == null ? "" : record.content().text());
+        savedText = editor.getText();
         saveButton.setText(record == null ? "Add…" : "Save edit…");
         deleteButton.setDisable(record == null);
     }
@@ -336,6 +381,7 @@ final class MemoryExplorerController {
         feedback.setText(profile.getValue() + " · " + project.getValue() + " — " + message);
         confirmButton.setText(action);
         confirmationAction = confirmed;
+        rememberFocus();
         fields.setDisable(true);
         confirmation.setVisible(true);
         cancelButton.requestFocus();
@@ -343,17 +389,45 @@ final class MemoryExplorerController {
 
     @FXML
     private void cancel() {
+        dismiss();
+        kind.setValue(shownKind);
+        restoreFocus();
+    }
+
+    private void dismiss() {
         confirmationAction = null;
         confirmation.setVisible(false);
         fields.setDisable(false);
         feedback.setText("");
-        closeButton.requestFocus();
+    }
+
+    private void rememberFocus() {
+        if (returnFocus == null) {
+            returnFocus = dialog.getScene().getFocusOwner();
+        }
+    }
+
+    /** Waits for chained operations, then skips controls that are now disabled or hidden. */
+    private void restoreFocus() {
+        if (pending != null) {
+            return;
+        }
+        var previous = returnFocus;
+        returnFocus = null;
+        for (var target : Arrays.asList(previous, editor, openButton)) {
+            if (target != null) {
+                target.requestFocus();
+                if (dialog.getScene().getFocusOwner() == target) {
+                    return;
+                }
+            }
+        }
     }
 
     @FXML
     private void confirm() {
         var action = confirmationAction;
-        cancel();
+        dismiss();
         action.run();
     }
 
@@ -362,11 +436,22 @@ final class MemoryExplorerController {
             if (success) {
                 clearResults();
                 refresh();
+            } else if (hasDraft()) {
+                keepDraftAsNew("This note has expired or changed. Your text is kept as a new note.");
             } else {
                 resetScope();
                 feedback.setText("This note has expired or changed. Reopen memory to refresh.");
             }
         });
+    }
+
+    private void keepDraftAsNew(String message) {
+        var draft = editor.getText();
+        var key = profileKey.getValue();
+        clearResults();
+        profileKey.setValue(key);
+        editor.setText(draft);
+        feedback.setText(message);
     }
 
     private <T> void run(boolean writing, Callable<T> work, Consumer<T> success) {
@@ -379,12 +464,16 @@ final class MemoryExplorerController {
             }
         };
         pending = task;
+        rememberFocus();
+        // Enter and Space do nothing here. Otherwise JavaFX would move focus to Close while the fields are disabled.
+        dialog.requestFocus();
         fields.setDisable(true);
         closeButton.setDisable(writing);
         feedback.setText("Working…");
         task.setOnSucceeded(event -> {
             if (finish(task)) {
                 success.accept(task.getValue());
+                restoreFocus();
             }
         });
         task.setOnFailed(event -> {
@@ -393,13 +482,18 @@ final class MemoryExplorerController {
                     conflictingPreference = conflict.existingId();
                     saveButton.setText("Edit existing…");
                     feedback.setText("This preference key is in use. Choose another key or edit the existing preference.");
-                    profileKey.requestFocus();
+                    returnFocus = profileKey;
                 } else if (task.getException() instanceof IllegalArgumentException) {
                     feedback.setText("Use fictional words without personal details. Search requires the local word index.");
+                } else if (hasDraft() && task.getException() instanceof IllegalStateException) {
+                    keepDraftAsNew("Memory is no longer enabled here. Copy your text, then reopen memory.");
+                } else if (hasDraft()) {
+                    feedback.setText("Memory operation failed. Your text is kept. Try again, or copy it before closing.");
                 } else {
                     resetScope();
                     feedback.setText("Memory operation failed. Reopen to check consent, available keys and storage.");
                 }
+                restoreFocus();
             }
         });
         // Only one operation can be submitted while the fields are disabled. Finish confirmed writes on exit.

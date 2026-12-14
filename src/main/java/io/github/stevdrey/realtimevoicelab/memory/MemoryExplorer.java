@@ -2,7 +2,6 @@ package io.github.stevdrey.realtimevoicelab.memory;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -14,8 +13,8 @@ import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Kind;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Origin;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Profile;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRecord.Provenance;
-import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Hit;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Limits;
+import io.github.stevdrey.realtimevoicelab.memory.MemoryRetrieval.Results;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryScope.Audience;
 import io.github.stevdrey.realtimevoicelab.memory.MemoryStore.Consent;
 import io.github.stevdrey.realtimevoicelab.realtime.StoryProjectPrivacy;
@@ -23,7 +22,8 @@ import io.github.stevdrey.realtimevoicelab.realtime.StoryProjectPrivacy;
 /** Blocking operator actions for a single scope. No conversation, provider or tool access. */
 public final class MemoryExplorer {
     public static final List<String> PROFILE_KEYS = List.of("story.style", "story.palette", "language");
-    public static final Limits SEARCH = new Limits(10, 0.25, 4096);
+    /** Word counts are never negative, so any positive cosine means overlap. A higher cutoff would hide long notes. */
+    public static final Limits SEARCH = new Limits(10, Double.MIN_VALUE, 4096);
     private static final Duration RETENTION = Duration.ofDays(30);
 
     private final LocalWordEmbedding words = new LocalWordEmbedding();
@@ -32,11 +32,8 @@ public final class MemoryExplorer {
 
     public MemoryExplorer(Path directory, MemoryScope scope) throws IOException {
         Files.createDirectories(directory);
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Invalid memory directory");
-        }
         this.scope = scope;
-        store = new SqliteMemoryStore(directory.resolve("memory.db"), Clock.systemUTC());
+        store = new SqliteMemoryStore(directory.toRealPath().resolve("memory.db"), Clock.systemUTC());
     }
 
     public boolean enabled() throws IOException {
@@ -55,7 +52,7 @@ public final class MemoryExplorer {
         return store.list(scope, kind, limit, offset);
     }
 
-    public List<Hit> search(Kind kind, String query) throws IOException {
+    public Results search(Kind kind, String query) throws IOException {
         return store.retrieve(scope, kind, words.embed(query), SEARCH);
     }
 

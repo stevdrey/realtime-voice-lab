@@ -498,6 +498,124 @@ class RealtimeVoiceLabAppTest {
         }
     }
 
+    @Test
+    void memoryExplorerKeepsDraftsAndFocusWhileBrowsing(@TempDir Path directory) throws Exception {
+        var explorer = new MemoryExplorer(directory,
+                firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT));
+        explorer.enable(MemoryStore.Consent.ADULT_OPT_IN);
+        explorer.add(new MemoryRecord.Episode("Saved moon"));
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport());
+                memoryButton(stage, "button").fire();
+                memoryButton(stage, "open").fire();
+                return null;
+            });
+            awaitMemory(stage, "No notes");
+            onFxThread(() -> {
+                memoryEditor(stage).setText("Draft");
+                this.<MemoryRecord.Kind>combo(stage, "#memory-kind").setValue(MemoryRecord.Kind.EPISODIC);
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            onFxThread(() -> {
+                assertEquals("Draft", memoryEditor(stage).getText());
+                var query = (TextField) stage.getScene().lookup("#memory-query");
+                query.setText("moon");
+                query.requestFocus();
+                memoryButton(stage, "search").fire();
+                assertEquals("Discard text", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "cancel").fire();
+                assertEquals("Draft", memoryEditor(stage).getText());
+                assertSame(query, stage.getScene().getFocusOwner());
+                memoryButton(stage, "search").fire();
+                memoryButton(stage, "confirm").fire();
+                assertSame(stage.getScene().lookup("#memory-dialog"), stage.getScene().getFocusOwner());
+                return null;
+            });
+            awaitMemory(stage, "Ranked");
+            onFxThread(() -> {
+                assertSame(stage.getScene().lookup("#memory-query"), stage.getScene().getFocusOwner());
+                ((ListView<?>) stage.getScene().lookup("#memory-results")).getSelectionModel().selectFirst();
+                memoryEditor(stage).setText("Edited moon");
+                var kind = this.<MemoryRecord.Kind>combo(stage, "#memory-kind");
+                kind.setValue(MemoryRecord.Kind.SEMANTIC);
+                assertEquals("Discard text", memoryButton(stage, "confirm").getText());
+                memoryButton(stage, "cancel").fire();
+                assertEquals(MemoryRecord.Kind.EPISODIC, kind.getValue());
+                assertEquals("Edited moon", memoryEditor(stage).getText());
+                kind.requestFocus();
+                kind.show();
+                assertTrue(kind.isShowing());
+                Event.fireEvent(kind, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE,
+                        false, false, false, false));
+                assertFalse(kind.isShowing());
+                assertNotNull(stage.getScene().lookup("#memory-dialog"));
+                assertEquals("Edited moon", memoryEditor(stage).getText());
+                return null;
+            });
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
+    @Test
+    void memoryExplorerKeepsTextAfterFailedAndStaleSaves(@TempDir Path directory) throws Exception {
+        var explorer = new MemoryExplorer(directory,
+                firstMemoryScope(RoleDefinition.FREE_CONVERSATION, MemoryScope.Audience.ADULT));
+        explorer.enable(MemoryStore.Consent.ADULT_OPT_IN);
+        var stage = onFxThread(Stage::new);
+        try {
+            onFxThread(() -> {
+                new RealtimeVoiceLabApp(directory).start(stage, new FakeTransport());
+                memoryButton(stage, "button").fire();
+                memoryButton(stage, "open").fire();
+                return null;
+            });
+            awaitMemory(stage, "No notes");
+            try (var db = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("memory.db"));
+                 var lock = db.createStatement()) {
+                lock.execute("BEGIN IMMEDIATE");
+                onFxThread(() -> {
+                    memoryEditor(stage).setText("Blue moon");
+                    memoryButton(stage, "save").fire();
+                    memoryButton(stage, "confirm").fire();
+                    return null;
+                });
+                awaitOnFxThread(() -> ((Label) stage.getScene().lookup("#memory-feedback")).getText()
+                        .contains("Your text is kept"), "Expected the draft after a locked write", Duration.ofSeconds(10));
+                lock.execute("ROLLBACK");
+            }
+            onFxThread(() -> {
+                assertEquals("Blue moon", memoryEditor(stage).getText());
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "Select a note");
+            var saved = explorer.browse(MemoryRecord.Kind.SEMANTIC, 5, 0).getFirst();
+            assertTrue(explorer.edit(MemoryRecord.Kind.SEMANTIC, saved.id(), "Changed elsewhere"));
+            onFxThread(() -> {
+                ((ListView<?>) stage.getScene().lookup("#memory-results")).getSelectionModel().selectFirst();
+                memoryEditor(stage).setText("Red moon");
+                memoryButton(stage, "save").fire();
+                memoryButton(stage, "confirm").fire();
+                return null;
+            });
+            awaitMemory(stage, "This note has expired or changed");
+            onFxThread(() -> {
+                assertEquals("Red moon", memoryEditor(stage).getText());
+                assertEquals("Add…", memoryButton(stage, "save").getText());
+                return null;
+            });
+            assertEquals("Changed elsewhere",
+                    explorer.browse(MemoryRecord.Kind.SEMANTIC, 5, 0).getFirst().content().text());
+        } finally {
+            onFxThread(() -> { stage.close(); return null; });
+        }
+    }
+
     private MemoryScope firstMemoryScope(RoleDefinition role, MemoryScope.Audience audience) {
         var profile = UUID.nameUUIDFromBytes("rvl:memory:profile:0".getBytes(StandardCharsets.UTF_8));
         return new MemoryScope(profile, role, Optional.empty(), audience);
