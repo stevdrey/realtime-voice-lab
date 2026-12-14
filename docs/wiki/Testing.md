@@ -376,7 +376,13 @@ env -u OPENAI_API_KEY JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true ./gradle
 env -u OPENAI_API_KEY ./gradlew --offline clean build
 ```
 
-All 53 memory tests passed with IPv6 preferred on Temurin 27.0.1.1. Both loopback HTTP tests also passed with IPv4 forced. The clean build passed both modular checks and 818 tests, with two optional local Laya tests skipped.
+All 61 memory tests passed with IPv6 preferred on Temurin 27.0.1.1. Both loopback HTTP tests also passed with IPv4 forced. The clean build passed both modular checks and 826 tests, with two optional local Laya tests skipped.
+
+The following controls use temporary SQLite files and synthetic data.
+
+- **O01 — Migration rollback.** A version 1 fixture already contains the second column that migration adds. The failed upgrade must preserve the file byte for byte, including the version, records and consent. Removing the conflicting column lets the same file migrate successfully and return the original record.
+- **O02 — Scope isolation.** Five cases vary profile, role, project, project presence or audience. Each scope has its own grant. With K = 1, the perfect match belongs to the other scope. Each query must return its own record, and cross-scope writes must leave both vectors unchanged.
+- **O04 — Active file deletion.** Tests locate two distinct Float32 byte patterns before deleting a record or revoking consent. Only the targeted pattern should disappear. The other profile's vector must remain searchable. This check covers the active SQLite file only. It provides no evidence of forensic erasure or removal from backups, journals or storage devices.
 
 Before the F02 fix, SQLite JDBC 3.54.1.0 returned the eight bytes of the synthetic TEXT value `ABCDEFGH` through `getBytes` and search returned a match. Restored version 2 fixtures now check that incompatible declarations are rejected on reopen and by an existing store, with the file preserved byte for byte. A non-STRICT fixture retains the BLOB declaration but stores TEXT to exercise the row check separately. Search rejects that row, accepts the same bytes as a little-endian BLOB and skips fully NULL vector fields.
 

@@ -78,6 +78,33 @@ final class SqliteMemoryStoreTest {
     }
 
     @Test
+    void failedVersionOneMigrationRollsBackEarlierColumnsAndPreservesFile() throws Exception {
+        var file = db();
+        var store = open(file);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        var saved = store.save(scope, new Semantic(MARKER), SOURCE, TTL);
+        // The first ALTER can add embedding_model, but the second collides with embedding_dimensions.
+        execute(file, "ALTER TABLE memory_records DROP COLUMN embedding",
+                "ALTER TABLE memory_records DROP COLUMN embedding_model", "PRAGMA user_version = 1");
+        var before = Files.readAllBytes(file);
+        assertThrows(IOException.class, () -> open(file));
+        assertArrayEquals(before, Files.readAllBytes(file));
+        assertEquals(1, integer(file, "PRAGMA user_version"));
+        assertEquals(0, integer(file, """
+                SELECT count(*) FROM pragma_table_info('memory_records') WHERE name IN ('embedding_model', 'embedding')
+                """));
+        assertEquals(1, integer(file, "SELECT count(*) FROM memory_consent"));
+        assertEquals(1, integer(file, "SELECT count(*) FROM memory_records"));
+
+        // Remove only the injected conflict and retry the migration on the same file.
+        execute(file, "ALTER TABLE memory_records DROP COLUMN embedding_dimensions");
+        var migrated = open(file);
+        assertEquals(MemorySchema.VERSION, integer(file, "PRAGMA user_version"));
+        assertTrue(migrated.hasConsent(scope));
+        assertEquals(List.of(saved), migrated.list(scope, Kind.SEMANTIC, 1));
+    }
+
+    @Test
     void exactCosineOrdersTiesBeforeTruncationAndRejectsMixedOrCorruptVectors() throws Exception {
         var store = open(db());
         store.grantConsent(scope, Consent.ADULT_OPT_IN);
@@ -210,6 +237,64 @@ final class SqliteMemoryStoreTest {
         assertEquals(0, integer(db(), "SELECT count(*) FROM memory_records"));
     }
 
+    @ParameterizedTest
+    @EnumSource(ScopeDifference.class)
+    void isolatesVectorWritesAndRanksWithinScopeBeforeTopK(ScopeDifference difference) throws Exception {
+        var store = open(db());
+        var other = otherScope(difference);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(other, other.audience() == Audience.CHILD ? Consent.PARENTAL_OPT_IN : Consent.ADULT_OPT_IN);
+        var first = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
+        var second = store.save(other, new Semantic("Moon"), SOURCE, TTL);
+        var space = new Embedding.Space("test", 2);
+        var sun = new Embedding(space, 1, 0);
+        var moon = new Embedding(space, 0, 1);
+        assertTrue(store.put(scope, Kind.SEMANTIC, first.id(), sun));
+        assertTrue(store.put(other, Kind.SEMANTIC, second.id(), moon));
+        assertFalse(store.put(other, Kind.SEMANTIC, first.id(), moon));
+        assertFalse(store.put(scope, Kind.SEMANTIC, second.id(), sun));
+
+        // The perfect match for each query belongs to the other scope.
+        assertEquals(List.of(new VectorStore.Match(first.id(), 0.0)), store.search(scope, Kind.SEMANTIC, moon, 1));
+        assertEquals(List.of(new VectorStore.Match(second.id(), 0.0)), store.search(other, Kind.SEMANTIC, sun, 1));
+        assertEquals(List.of(new VectorStore.Match(first.id(), 1.0)), store.search(scope, Kind.SEMANTIC, sun, 1));
+        assertEquals(List.of(new VectorStore.Match(second.id(), 1.0)), store.search(other, Kind.SEMANTIC, moon, 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void removesVectorBytesFromActiveFileOnDeleteOrRevocation(boolean revoke) throws Exception {
+        var file = db();
+        var store = open(file);
+        var other = otherScope(ScopeDifference.PROFILE);
+        store.grantConsent(scope, Consent.ADULT_OPT_IN);
+        store.grantConsent(other, Consent.ADULT_OPT_IN);
+        var target = store.save(scope, new Semantic("Sun"), SOURCE, TTL);
+        var control = store.save(other, new Semantic("Moon"), SOURCE, TTL);
+        var space = new Embedding.Space("test", 4);
+        var marker = new Embedding(space, 1.2345f, -6.7891f, 11.1213f, -14.1516f);
+        var retained = new Embedding(space, -17.1819f, 20.2122f, -23.2425f, 26.2728f);
+        assertTrue(store.put(scope, Kind.SEMANTIC, target.id(), marker));
+        assertTrue(store.put(other, Kind.SEMANTIC, control.id(), retained));
+        assertTrue(hasVectorBytes(file, marker));
+        assertTrue(hasVectorBytes(file, retained));
+
+        if (revoke) {
+            store.revokeConsent(scope);
+        } else {
+            assertTrue(store.delete(scope, target.id()));
+        }
+        assertFalse(hasVectorBytes(file, marker));
+        assertTrue(hasVectorBytes(file, retained));
+        assertTrue(store.search(scope, Kind.SEMANTIC, marker, 1).isEmpty());
+        assertEquals(control.id(), store.search(other, Kind.SEMANTIC, retained, 1).getFirst().id());
+    }
+
+    private boolean hasVectorBytes(Path file, Embedding vector) throws IOException {
+        var bytes = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
+        return bytes.contains(new String(vector.encode(), StandardCharsets.ISO_8859_1));
+    }
+
     @Test
     void filtersBeforeRankingAndCannotRestoreDeletedExpiredOrRevokedVectors() throws Exception {
         var store = open(db());
@@ -271,13 +356,8 @@ final class SqliteMemoryStoreTest {
         store.grantConsent(scope, Consent.ADULT_OPT_IN);
         var original = store.save(scope, new Episode("Original scope"), SOURCE, TTL);
         clock.advance(Duration.ofSeconds(1));
-        var wrongScopes = List.of(
-                new MemoryScope(UUID.randomUUID(), scope.role(), scope.projectId(), Audience.ADULT),
-                new MemoryScope(scope.profileId(), RoleDefinition.FREE_CONVERSATION, scope.projectId(), Audience.ADULT),
-                new MemoryScope(scope.profileId(), scope.role(), Optional.of(UUID.randomUUID()), Audience.ADULT),
-                new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), Audience.ADULT),
-                new MemoryScope(scope.profileId(), scope.role(), scope.projectId(), Audience.CHILD));
-        for (var other : wrongScopes) {
+        for (var difference : ScopeDifference.values()) {
+            var other = otherScope(difference);
             assertFalse(store.hasConsent(other));
             assertTrue(store.list(other, Kind.EPISODIC, 1).isEmpty());
             store.grantConsent(other, other.audience() == Audience.CHILD ? Consent.PARENTAL_OPT_IN : Consent.ADULT_OPT_IN);
@@ -287,6 +367,19 @@ final class SqliteMemoryStoreTest {
             assertFalse(store.delete(scope, saved.id()));
         }
         assertEquals(List.of(original), store.list(scope, Kind.EPISODIC, 1));
+    }
+
+    private enum ScopeDifference { PROFILE, ROLE, PROJECT, NO_PROJECT, AUDIENCE }
+
+    private MemoryScope otherScope(ScopeDifference difference) {
+        return switch (difference) {
+            case PROFILE -> new MemoryScope(UUID.randomUUID(), scope.role(), scope.projectId(), scope.audience());
+            case ROLE -> new MemoryScope(scope.profileId(), RoleDefinition.FREE_CONVERSATION,
+                    scope.projectId(), scope.audience());
+            case PROJECT -> new MemoryScope(scope.profileId(), scope.role(), Optional.of(UUID.randomUUID()), scope.audience());
+            case NO_PROJECT -> new MemoryScope(scope.profileId(), scope.role(), Optional.empty(), scope.audience());
+            case AUDIENCE -> new MemoryScope(scope.profileId(), scope.role(), scope.projectId(), Audience.CHILD);
+        };
     }
 
     @Test
