@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodySubscribers;
 import java.net.http.HttpTimeoutException;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -134,9 +136,7 @@ final class EmbeddingTest {
         });
         server.start();
         try {
-            var address = server.getAddress();
-            var origin = new URI("http", null, address.getAddress().getHostAddress(), address.getPort(),
-                    null, null, null);
+            var origin = origin(server);
             assertArrayEquals(new float[]{1, -2}, decode(redirected(origin + "/ok", "synthetic-key", null).embed("moon")));
             assertEquals("Bearer synthetic-key", authorization.get());
             assertEquals("moon", new ObjectMapper().readTree(body.get()).path("input").textValue());
@@ -153,6 +153,49 @@ final class EmbeddingTest {
             release.countDown();
             server.stop(0);
         }
+    }
+
+    @Test
+    void timesOutWhileReadingAPartialResponseBody() throws Exception {
+        var partialSent = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var handlerExited = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/partial", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                var bytes = RESPONSE.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                var output = exchange.getResponseBody();
+                output.write(bytes, 0, bytes.length / 2);
+                output.flush();
+                partialSent.countDown();
+                release.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } finally {
+                handlerExited.countDown();
+            }
+        });
+        var provider = redirected(origin(server) + "/partial", "synthetic-key", Duration.ofSeconds(1));
+        var request = new FutureTask<Void>(() -> {
+            assertFailure("Embedding request timed out", provider);
+            return null;
+        });
+        server.start();
+        var caller = Thread.startVirtualThread(request);
+        try {
+            assertTrue(partialSent.await(3, TimeUnit.SECONDS), "Server did not flush the partial response");
+            // The provider must finish while the server is still withholding the rest of the body.
+            request.get(4, TimeUnit.SECONDS);
+            assertEquals(1, handlerExited.getCount(), "Server closed the response before the timeout");
+        } finally {
+            request.cancel(true);
+            release.countDown();
+            server.stop(0);
+        }
+        assertTrue(caller.join(Duration.ofSeconds(3)), "Embedding caller did not exit");
+        assertTrue(handlerExited.await(3, TimeUnit.SECONDS), "HTTP handler did not exit");
     }
 
     @Test
@@ -186,6 +229,11 @@ final class EmbeddingTest {
             assertEquals(1, requests.get());
             assertThrows(RejectedExecutionException.class, () -> worker.embed("late"));
         }
+    }
+
+    private URI origin(HttpServer server) throws URISyntaxException {
+        var address = server.getAddress();
+        return new URI("http", null, address.getAddress().getHostAddress(), address.getPort(), null, null, null);
     }
 
     /** Points the provider's own request at the local server. */
